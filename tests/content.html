@@ -177,6 +177,19 @@
       await chrome.storage.local.set({ settings: {} });
       await settle();
     });
+    test('a block longer than one request goes in overlapping pieces', async () => {
+      const before = model.calls.length;
+      const p = document.createElement('p');
+      p.textContent = 'filler '.repeat(3000) + 'Rohan Mehta at the end';
+      document.body.append(p);
+      await settle();
+      const sent = model.calls.slice(before);
+      assertEqual(sent.length, 2);
+      assert(sent.every((t) => t.length <= 20000), JSON.stringify(sent.map((t) => t.length)));
+      assertEqual(waiting().filter((t) => t.includes('filler')).length, 0);
+      assert(blurredTexts().includes('Rohan Mehta'), 'finding in the second piece');
+      p.remove();
+    });
     test('a failed scan keeps the text blurred, then retries', async () => {
       model.reply = { ok: false, code: 'error', error: 'HTTP 529' };
       document.body.insertAdjacentHTML('beforeend', '<p id="fail">Ask Rohan Mehta</p>');

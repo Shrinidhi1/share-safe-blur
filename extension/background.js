@@ -329,6 +329,7 @@ async function aiDetect(tabId, frameId, url, text) {
         if (e.type === 'item') chrome.tabs.sendMessage(tabId, { type: 'ai-items', items: [e.item] }, { frameId }).catch(() => {});
       },
     });
+    if (!result.ok && ctrl.signal.aborted) result.error = `The model did not finish within ${AI_SCAN_MS / 1000} seconds.`;
     noteTabScan(tabId, cfg.model, result);
     return result.ok ? { ok: true, items: result.items } : { ok: false, code: 'error', error: result.error };
   } finally {

@@ -152,6 +152,8 @@ input[autocomplete~='one-time-code'], input[autocomplete~='email'] { filter: blu
   const MIN_GAP_MS = 3000; // between batches
   const SETTLE_MS = 600; // wait for a burst of changes to finish
   const SCANNED_MAX = 5000; // checked texts remembered per page
+  const LONG_OVERLAP = 200; // characters shared by neighbouring pieces of one long block
+  const LONG_PIECES = 10; // pieces of one block at most (about 200,000 characters)
   const PAGE_TEXT_MAX = 20000;
   const RAW_TEXT_MAX = 200000;
 
@@ -166,6 +168,7 @@ input[autocomplete~='one-time-code'], input[autocomplete~='email'] { filter: blu
   const scanned = new Set(); // texts the model has checked
   const queued = new Set(); // texts waiting to be sent
   const inflight = new Set(); // texts sent, reply pending
+  const tooLong = new Set(); // texts longer than LONG_PIECES pieces: their end was never checked, so they stay blurred
   let terms = []; // what the model found: [{text, category}]
   let termRegex = null;
   let aiOff = false; // no API key: nothing to wait for
@@ -310,7 +313,7 @@ input[autocomplete~='one-time-code'], input[autocomplete~='email'] { filter: blu
         waitHL.add(r);
         entry.wait.push(r);
       }
-      enqueue(key);
+      if (!tooLong.has(key)) enqueue(key);
     }
     if (entry.find.length || entry.wait.length) blocks.set(block, entry);
   }
@@ -362,14 +365,27 @@ input[autocomplete~='one-time-code'], input[autocomplete~='email'] { filter: blu
   }
 
   async function sendChunk(keys) {
-    const text = keys.map((k) => k.slice(0, CHUNK_MAX)).join('\n');
-    const res = await send({ type: 'ai-detect', text });
+    // One block longer than a request goes in overlapping pieces, so a finding cut at a seam is still seen.
+    // It counts as checked only when every piece was.
+    const texts = [];
+    if (keys.length === 1 && keys[0].length > CHUNK_MAX) {
+      const step = CHUNK_MAX - LONG_OVERLAP;
+      for (let at = 0; at < keys[0].length && texts.length < LONG_PIECES; at += step) texts.push(keys[0].slice(at, at + CHUNK_MAX));
+    } else {
+      texts.push(keys.join('\n'));
+    }
+    const replies = await Promise.all(texts.map((text) => send({ type: 'ai-detect', text })));
+    const bad = replies.find((r) => !r || !r.ok);
+    const res = bad !== undefined ? bad : { ok: true, items: [].concat(...replies.map((r) => r.items || [])) };
     for (const k of keys) inflight.delete(k);
     if (dead || !blurOn) return;
     if (res && res.ok) {
       failures = 0;
       aiError = '';
-      for (const k of keys) scanned.add(k);
+      for (const k of keys) {
+        if (k.length > LONG_PIECES * (CHUNK_MAX - LONG_OVERLAP) + LONG_OVERLAP) tooLong.add(k);
+        else scanned.add(k);
+      }
       // Long-lived pages (chats) keep changing: forget the oldest checked texts beyond a limit.
       if (scanned.size > SCANNED_MAX) for (const k of [...scanned].slice(0, scanned.size - SCANNED_MAX)) scanned.delete(k);
       addTerms(res.items);
@@ -600,6 +616,7 @@ input[autocomplete~='one-time-code'], input[autocomplete~='email'] { filter: blu
     blocks.clear();
     // Findings and the scan cache go too: the next share scans the page afresh.
     scanned.clear();
+    tooLong.clear();
     queued.clear();
     terms = [];
     termRegex = null;
