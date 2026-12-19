@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>options smoke tests</title>
+<script src="chrome-stub.js"></script>
+<script src="harness.js"></script>
+<script>
+  chrome.commands = { getAll: async () => [{ name: 'toggle-blur', shortcut: 'Ctrl+Shift+Y' }] };
+  chrome.tabs = { create: async () => {} };
+  __stub.respond = (msg) =>
+    msg && msg.type === 'ai-status'
+      ? { claude: { simulated: true, model: 'claude-haiku-5-5' }, gemini: { simulated: false, model: 'gemini-3.8-flash' } }
+      : { active: false };
+  const read = (path) => {
+    const x = new XMLHttpRequest();
+    x.open('GET', path, false);
+    x.send();
+    return x.responseText;
+  };
+  async function loadPage(name) {
+    const doc = new DOMParser().parseFromString(read(`../extension/${name}.html`), 'text/html');
+    const scripts = [...doc.querySelectorAll('script[src]')].map((s) => s.getAttribute('src'));
+    doc.querySelectorAll('script').forEach((s) => s.remove());
+    document.body.innerHTML = doc.body.innerHTML;
+    for (const src of scripts) {
+      await new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = `../extension/${src}`;
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.append(s);
+      });
+    }
+    await tick(50);
+  }
+  const byId = (id) => document.getElementById(id);
+</script>
+<body>
+  <script>
+    test('options renders defaults', async () => {
+      await loadPage('options');
+      assertEqual(byId('site-rules').querySelectorAll('.switch').length, ShareSafeSiteRules.RULES.length);
+      assert([...byId('site-rules').querySelectorAll('.switch')].every((s) => s.checked), 'site rules on by default');
+      assertEqual(byId('meeting-sites').value, 'meet.google.com\nzoom.us/wc\nzoom.us/j');
+      assertEqual(document.querySelector('[data-key="categories.ids"]').checked, true);
+      assertEqual(document.querySelector('[data-key="categories.phones"]').checked, true);
+    });
+    test('turning a site rule off saves false', async () => {
+      const sw = document.querySelector('[data-key="siteRules.gmail-list"]');
+      sw.checked = false;
+      sw.dispatchEvent(new Event('change'));
+      await tick(20);
+      assertEqual(__stub.local.settings.siteRules['gmail-list'], false);
+    });
+    test('adding a schedule window saves it', async () => {
+      byId('add-window').click();
+      await tick(20);
+      assertEqual(__stub.local.settings.schedule, [{ days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00' }]);
+      assertEqual(byId('schedule').querySelectorAll('.window').length, 1);
+    });
+    test('editing a schedule time saves it', async () => {
+      const end = byId('schedule').querySelector('.end');
+      end.value = '18:30';
+      end.dispatchEvent(new Event('change'));
+      await tick(20);
+      assertEqual(__stub.local.settings.schedule[0].end, '18:30');
+    });
+    test('always-blurred list saves cleaned', async () => {
+      byId('always-sites').value = 'https://www.MyBank.com/login\n';
+      byId('always-sites').dispatchEvent(new Event('input'));
+      await tick(700);
+      assertEqual(__stub.local.settings.alwaysSites, ['mybank.com']);
+    });
+    test('AI section shows models, prices and key status', () => {
+      assertEqual(byId('ai-claude-model').value, 'claude-haiku-5-5');
+      assertEqual(byId('ai-gemini-model').value, 'gemini-3.8-flash');
+      assertEqual(byId('ai-claude-in').value, '0.1');
+      assertEqual(byId('ai-claude-out').value, '0.5');
+      assertEqual(byId('ai-gemini-in').value, '0.75');
+      assertEqual(byId('ai-gemini-out').value, '3.75');
+      assert(byId('ai-claude-status').textContent.includes('No API key in extension/.env'), byId('ai-claude-status').textContent);
+      assert(byId('ai-gemini-status').textContent.includes('API key found in .env'), byId('ai-gemini-status').textContent);
+      assert(byId('ai-prices-date').textContent.includes('2026-12-19'), 'price date shown');
+      assertEqual(byId('ai-bench').getAttribute('href'), 'bench.html');
+    });
+    test('editing a model saves it', async () => {
+      byId('ai-claude-model').value = 'claude-sonnet-5-5';
+      byId('ai-claude-model').dispatchEvent(new Event('change'));
+      await tick(20);
+      assertEqual(__stub.local.settings.ai.claudeModel, 'claude-sonnet-5-5');
+    });
+    test('editing a price saves it for the current model', async () => {
+      byId('ai-claude-in').value = '2';
+      byId('ai-claude-in').dispatchEvent(new Event('change'));
+      await tick(20);
+      assertEqual(__stub.local.settings.ai.prices['claude-sonnet-5-5'].input, 2);
+    });
+    runTests();
+  </script>
+</body>

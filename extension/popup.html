@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Share-Safe Blur</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body class="popup" data-state="off">
+    <header class="masthead">
+      <span class="lamp" id="lamp">On air</span>
+      <h1>Share-Safe Blur</h1>
+    </header>
+
+    <div class="specimen" aria-hidden="true">
+      <span class="spec">jane.doe@example.com</span>
+      <span class="spec">tok_f316c6e710603c40</span>
+      <span class="spec">4111 1111 1111 1111</span>
+    </div>
+
+    <p class="status" id="status" role="status">Checking…</p>
+
+    <label class="row">
+      <span class="row-text">
+        <span class="row-title">Blur now</span>
+        <span class="row-sub" id="shortcut">Shortcut: <kbd>Ctrl+Shift+Y</kbd></span>
+      </span>
+      <input type="checkbox" class="switch" id="manual" />
+    </label>
+
+    <label class="row">
+      <span class="row-text">
+        <span class="row-title">Blur when I share my screen</span>
+        <span class="row-sub">Starts and stops on its own</span>
+      </span>
+      <input type="checkbox" class="switch" id="auto" />
+    </label>
+
+    <div class="pick">
+      <label class="row">
+        <span class="row-text">
+          <span class="row-title" id="always-title">Always blur this site</span>
+          <span class="row-sub">Blurred even when you are not sharing</span>
+        </span>
+        <input type="checkbox" class="switch" id="always" />
+      </label>
+      <button class="btn" id="reveal" type="button">Show this site for 5 minutes</button>
+      <p class="note" id="reveal-note">Anything you reveal is visible to everyone watching your share.</p>
+    </div>
+
+    <div class="pick">
+      <button class="btn" id="pick" type="button">Pick an area to blur</button>
+      <p class="note" id="pick-note"></p>
+    </div>
+
+    <section class="ai" aria-labelledby="ai-title">
+      <div class="ai-head">
+        <span class="row-title" id="ai-title">AI detection</span>
+        <select id="ai-provider" aria-label="Model"></select>
+      </div>
+      <p class="note" id="ai-privacy"></p>
+      <p class="note" id="ai-auto" role="status"></p>
+      <button class="btn" id="ai-scan" type="button">Scan this page now</button>
+      <pre class="ai-live" id="ai-live" hidden></pre>
+      <ul class="ai-items" id="ai-items"></ul>
+      <p class="note" id="ai-note" role="status"></p>
+      <p class="note ai-error" id="ai-error" role="alert"></p>
+    </section>
+
+    <footer>
+      <span id="picked-count"></span>
+      <button class="link" id="open-settings" type="button">Settings</button>
+    </footer>
+
+    <script src="settings.js"></script>
+    <script src="state.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

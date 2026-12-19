@@ -1,0 +1,62 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>syntax tests</title>
+<script src="harness.js"></script>
+<script>
+  // Parses (without running) every extension script, and checks the CSS comments are closed.
+  // Catches the "stripped * and \ characters" damage the extension once had.
+  const read = (path) => {
+    const x = new XMLHttpRequest();
+    x.open('GET', path, false);
+    x.send();
+    return x.responseText;
+  };
+  const JS = ['aiProviders', 'aiScan', 'aiSchema', 'background', 'content', 'hook', 'options', 'settings', 'popup', 'siteRules', 'state', 'bench', 'bench/tasks', 'bench/score'];
+  for (const name of JS) {
+    test(`${name}.js parses`, () => {
+      const src = read(`../extension/${name}.js`);
+      assert(src.length > 100, 'file read');
+      new Function(src);
+    });
+  }
+  for (const name of ['content.css', 'ui.css']) {
+    test(`${name} comments are closed`, () => {
+      const src = read(`../extension/${name}`);
+      const opens = (src.match(/\/\*/g) || []).length;
+      const closes = (src.match(/\*\//g) || []).length;
+      assertEqual(closes, opens, 'comment ends');
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(src);
+      assert(sheet.cssRules.length > 3, `only ${sheet.cssRules.length} rules parsed`);
+    });
+  }
+  test('manifest parses and lists the scripts in order', () => {
+    const m = JSON.parse(read('../extension/manifest.json'));
+    assertEqual(m.content_scripts[1].js, ['settings.js', 'state.js', 'siteRules.js', 'content.js']);
+    assert(m.permissions.includes('alarms'));
+  });
+  // A filled-in key must never be committed. Covers every extension file the tests read.
+  const KEY_PATTERN = /sk-ant-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}/;
+  test('no API keys in extension files', () => {
+    const names = JS.map((n) => `${n}.js`).concat([
+      'content.css', 'ui.css', 'manifest.json', 'popup.html', 'options.html', 'bench.html', '.env.example',
+    ]);
+    for (const name of names) {
+      const src = read(`../extension/${name}`);
+      assert(!KEY_PATTERN.test(src), `${name} contains something that looks like an API key`);
+    }
+  });
+  test('pages and the demo never say simulated or "What to look for"', () => {
+    for (const path of ['../test.html', '../extension/popup.html', '../extension/options.html', '../extension/bench.html', '../extension/.env.example']) {
+      const src = read(path);
+      assert(!/simulat/i.test(src), `${path} mentions simulation`);
+      assert(!/What to look for/i.test(src), `${path} has "What to look for"`);
+    }
+  });
+  test('.env.example has empty keys', () => {
+    const src = read('../extension/.env.example');
+    assert(/^ANTHROPIC_API_KEY=[ \t]*$/m.test(src), 'ANTHROPIC_API_KEY= line');
+    assert(/^GEMINI_API_KEY=[ \t]*$/m.test(src), 'GEMINI_API_KEY= line');
+  });
+  runTests();
+</script>

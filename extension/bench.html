@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Share-Safe Blur: AI benchmark</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body class="options bench">
+    <main>
+      <header class="masthead">
+        <h1>AI benchmark</h1>
+      </header>
+      <p class="lede">
+        Runs the 12 made-up pages below through Scan with AI on Claude, then on Gemini, one at a time. It
+        records whether each scan found what it should, whether the reply was valid JSON first time and after
+        the retry, how long it took, and what it cost. With API keys in <code>extension/.env</code>, a run makes about
+        24 to 48 real calls and costs real money.
+      </p>
+      <p class="section-note" id="mode"></p>
+      <div class="inline-actions">
+        <button class="btn" id="run" type="button">Run</button>
+        <button class="link" id="copy" type="button" disabled>Copy as Markdown</button>
+        <button class="link" id="download" type="button" disabled>Download JSON</button>
+      </div>
+      <p class="section-note" id="progress" aria-live="polite"></p>
+      <pre class="ai-live" id="markdown" hidden></pre>
+      <section aria-labelledby="h-tasks">
+        <h2 id="h-tasks">The tasks</h2>
+        <ol id="tasks" class="bench-tasks"></ol>
+      </section>
+    </main>
+    <script src="bench/tasks.js"></script>
+    <script src="bench/score.js"></script>
+    <script src="bench.js"></script>
+  </body>
+</html>

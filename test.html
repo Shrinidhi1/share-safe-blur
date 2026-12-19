@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <!-- Tells Share-Safe Blur to apply every built-in site rule here (it can only add blur). -->
+  <meta name="share-safe-blur-demo" content="all-site-rules" />
+  <title>Share-Safe Blur · live demo</title>
+  <style>
+    :root {
+      --ink: #1f2937; --soft: #6b7280; --line: #e5e7eb; --paper: #f6f7f9; --card: #fff;
+      --accent: #d3264f; --ok: #15803d; --mail: #c5221f; --chat: #4a154b; --bank: #0b5c8a;
+      --cloud: #232f3e; --code: #24292f;
+      font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: var(--ink);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); }
+    button { font: inherit; cursor: pointer; }
+    code, pre, .mono { font-family: "Cascadia Mono", Consolas, monospace; }
+
+    /* ---------- demo control bar ---------- */
+    .bar { position: sticky; top: 0; z-index: 10; background: #111827; color: #f9fafb; padding: 10px 20px;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+    .bar h1 { font-size: 16px; margin: 0 8px 0 0; letter-spacing: .2px; }
+    .bar button { border: 1px solid #374151; background: #1f2937; color: #f9fafb; padding: 6px 11px; border-radius: 6px; }
+    .bar button:hover { background: #374151; }
+    .bar button.primary { background: var(--accent); border-color: var(--accent); }
+    .pill { padding: 3px 10px; border-radius: 999px; font-weight: 600; font-size: 12.5px; background: #374151; }
+    .pill.on { background: var(--accent); }
+    .bar .hint { color: #9ca3af; font-size: 12.5px; }
+    .bar kbd { background: #374151; border-radius: 4px; padding: 1px 5px; font-size: 12px; }
+    #status { flex-basis: 100%; color: #d1d5db; font-size: 13px; margin: 0; }
+
+    /* ---------- app tabs ---------- */
+    .tabs { display: flex; gap: 4px; padding: 12px 20px 0; flex-wrap: wrap; }
+    .tabs button { border: 1px solid var(--line); border-bottom: none; background: #eceef2; padding: 8px 14px;
+      border-radius: 8px 8px 0 0; color: var(--soft); }
+    .tabs button[aria-selected="true"] { background: var(--card); color: var(--ink); font-weight: 600; }
+    .stage { margin: 0 20px 20px; background: var(--card); border: 1px solid var(--line); border-radius: 0 8px 8px 8px;
+      min-height: 560px; overflow: hidden; }
+    [data-app][hidden] { display: none; }
+    .look { margin: 0; padding: 10px 16px; background: #fffbeb; border-bottom: 1px solid #fde68a; font-size: 13px; }
+    .look b { color: #92400e; }
+    .notes { max-width: 720px; padding: 18px 24px; line-height: 1.6; }
+    .notes h2 { margin: 0 0 8px; font-size: 18px; }
+
+    /* ---------- Mail (Gmail-style) ---------- */
+    .mail { display: grid; grid-template-columns: 200px 1fr; min-height: 520px; }
+    .mail-top { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+    .logo { font-weight: 700; font-size: 20px; display: flex; align-items: center; gap: 8px; }
+    .logo .glyph { width: 28px; height: 22px; border-radius: 4px; display: inline-grid; place-items: center; color: #fff; font-size: 13px; }
+    .search { flex: 1; max-width: 560px; background: #eef1f5; border-radius: 22px; padding: 9px 18px; color: var(--soft); }
+    .mail nav { padding: 12px 8px; }
+    .compose { background: #c2e7ff; border: none; border-radius: 14px; padding: 14px 20px; font-weight: 600; margin-bottom: 10px; }
+    .mail nav a { display: flex; justify-content: space-between; padding: 6px 12px; border-radius: 0 16px 16px 0; color: var(--ink); text-decoration: none; }
+    .mail nav a.active { background: #fce8e6; font-weight: 600; color: var(--mail); }
+    .mail-main { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); border-left: 1px solid var(--line); }
+    table.list { width: 100%; border-collapse: collapse; }
+    tr.zA td { padding: 9px 10px; border-bottom: 1px solid #f1f3f4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
+    tr.zA.unread td { font-weight: 700; }
+    tr.zA td.who { width: 150px; }
+    tr.zA td.when { width: 70px; text-align: right; color: var(--soft); font-size: 12.5px; }
+    .snip { color: var(--soft); font-weight: 400; }
+    .open { border-left: 1px solid var(--line); padding: 16px 20px; }
+    .open h2 { margin: 0 0 12px; font-size: 20px; font-weight: 400; }
+    .from { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; }
+    .avatar { width: 36px; height: 36px; border-radius: 50%; background: #7c3aed; color: #fff; display: grid; place-items: center; font-weight: 700; }
+    span.gD { font-weight: 700; }
+    span.g2 { color: var(--soft); font-size: 12.5px; }
+    div.a3s p { margin: 0 0 10px; }
+
+    /* ---------- Chat (Slack-style) ---------- */
+    .chat { display: grid; grid-template-columns: 240px 1fr; min-height: 520px; }
+    .ws { background: var(--chat); color: #e9d8ea; padding: 12px 10px; }
+    .ws h3 { color: #fff; margin: 0 0 12px 6px; font-size: 17px; }
+    .p-channel_sidebar__list { list-style: none; margin: 0; padding: 0; }
+    .p-channel_sidebar__list li { padding: 4px 8px; border-radius: 6px; }
+    .p-channel_sidebar__list li.sec { color: #bfa6c0; font-size: 12.5px; margin-top: 10px; }
+    .p-channel_sidebar__list li.here { background: #1164a3; color: #fff; }
+    .room { display: flex; flex-direction: column; }
+    .room header { padding: 12px 18px; border-bottom: 1px solid var(--line); font-weight: 700; }
+    .c-virtual_list__scroll_container { flex: 1; padding: 8px 18px; }
+    .msg { display: grid; grid-template-columns: 40px 1fr; gap: 10px; padding: 8px 0; }
+    .msg .avatar { width: 36px; height: 36px; border-radius: 6px; }
+    .msg b { margin-right: 8px; }
+    .msg time { color: var(--soft); font-size: 12px; }
+    .msg pre { background: #f8f8f8; border: 1px solid var(--line); padding: 8px; border-radius: 6px; margin: 6px 0 0; white-space: pre-wrap; }
+    chat-composer { display: block; margin: 8px 18px 16px; }
+
+    /* ---------- Bank ---------- */
+    .bank-top { background: var(--bank); color: #fff; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; }
+    .bank-top .logo { font-size: 18px; }
+    .bank { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px 20px; }
+    .card { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+    .card h3 { margin: 0 0 10px; font-size: 15px; }
+    .kv { display: grid; grid-template-columns: 1fr; gap: 3px; }
+    .kv div { padding: 3px 0; border-bottom: 1px dashed #eef0f3; }
+    .balance { font-size: 26px; font-weight: 700; color: var(--bank); }
+    .wide { grid-column: 1 / -1; }
+    table.tx { width: 100%; border-collapse: collapse; }
+    table.tx th, table.tx td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #f0f1f3; }
+    table.tx td.amt { text-align: right; font-variant-numeric: tabular-nums; }
+    .debit { color: #b91c1c; } .credit { color: var(--ok); }
+
+    /* ---------- Cloud console ---------- */
+    .cloud-top { background: var(--cloud); color: #fff; padding: 10px 20px; display: flex; justify-content: space-between; align-items: center; }
+    .cloud-top button { background: transparent; color: #fff; border: 1px solid #4b5563; border-radius: 4px; padding: 5px 10px; }
+    .cloud { padding: 16px 20px; display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+    .term { background: #0b1220; color: #d1e7ff; border-radius: 8px; padding: 12px 14px; margin: 0; overflow-x: auto; font-size: 12.5px; }
+    .term .c { color: #6b7d99; }
+    table.keys { width: 100%; border-collapse: collapse; }
+    table.keys th, table.keys td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #f0f1f3; }
+
+    /* ---------- Checkout ---------- */
+    .checkout { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; padding: 16px 20px; }
+    .checkout label { display: block; font-size: 12.5px; color: var(--soft); margin-top: 8px; }
+    .checkout input { display: block; width: 100%; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .summary div { display: flex; justify-content: space-between; padding: 5px 0; }
+    .pay { margin-top: 12px; width: 100%; padding: 10px; border: none; border-radius: 6px; background: #f59e0b; font-weight: 700; }
+
+    /* ---------- Code settings (GitHub-style) ---------- */
+    .code-top { background: var(--code); color: #fff; padding: 12px 20px; font-weight: 700; }
+    .code { display: grid; grid-template-columns: 200px 1fr; }
+    .code aside { padding: 16px; border-right: 1px solid var(--line); }
+    .code aside a { display: block; padding: 5px 8px; color: var(--ink); text-decoration: none; border-radius: 6px; }
+    .code aside a.active { background: #f3f4f6; font-weight: 600; }
+    .code main { padding: 16px 20px; }
+    .token { display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin: 8px 0; }
+
+    /* ---------- edge cases ---------- */
+    .edge { padding: 16px 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    #editor { min-height: 70px; padding: 10px; border: 1px dashed #9ca3af; border-radius: 6px; }
+    .toast { position: fixed; right: 20px; bottom: 20px; z-index: 20; background: #111827; color: #fff; padding: 12px 16px; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
+    details { margin: 0 20px 30px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; }
+    details li { margin-bottom: 6px; }
+  </style>
+</head>
+<body>
+  <!-- ============ demo controls ============ -->
+  <div class="bar" role="region" aria-label="Demo controls">
+    <h1>Share-Safe Blur · live demo</h1>
+    <span class="pill" id="blur-state">Blur: off</span>
+    <button class="primary" id="share">Start a test share</button>
+    <button id="stop">Stop sharing</button>
+    <button id="add-email">A new email arrives</button>
+    <button id="alert">Pop-up message</button>
+    <button id="component">Add a late web component</button>
+    <a href="" target="_blank" style="color:#93c5fd">Open a second demo tab</a>
+    <span class="hint"><kbd>Ctrl+Shift+Y</kbd> blur now · <kbd>Alt</kbd>+click to peek for 10 s</span>
+    <p id="status">Everything below is fake demo data. Press Ctrl+Shift+Y or click “Start a test share” to see it blur.</p>
+  </div>
+
+  <div class="tabs" role="tablist" aria-label="Demo apps">
+    <button role="tab" data-tab="mail" aria-selected="true">✉ Mail (Gmail-style)</button>
+    <button role="tab" data-tab="chat" aria-selected="false"># Chat (Slack-style)</button>
+    <button role="tab" data-tab="bank" aria-selected="false">₹ Bank</button>
+    <button role="tab" data-tab="cloud" aria-selected="false">☁ Cloud console</button>
+    <button role="tab" data-tab="checkout" aria-selected="false">🛒 Checkout</button>
+    <button role="tab" data-tab="code" aria-selected="false">⌥ Code settings</button>
+    <button role="tab" data-tab="notes" aria-selected="false">📝 Notes (AI scan)</button>
+    <button role="tab" data-tab="edge" aria-selected="false">✓ Edge cases</button>
+  </div>
+
+  <div class="stage">
+    <!-- ============ Mail ============ -->
+    <section data-app="mail">
+      <p class="look">The whole inbox list and the open message blur, using the built-in
+        Gmail rules. Turn off “Gmail: Open message and sender” in Settings and only the private parts of the message
+        blur instead: phone, UPI ID, Aadhaar, date of birth, address. Click <i>A new email arrives</i>: the new row
+        blurs as soon as it appears.</p>
+      <div class="mail">
+        <div class="mail-top">
+          <span class="logo"><span class="glyph" style="background:var(--mail)">✉</span>Mail</span>
+          <span class="search">🔍 Search mail</span>
+        </div>
+        <nav aria-label="Folders">
+          <button class="compose">✎ Compose</button>
+          <a class="active" href="#">Inbox <span>12</span></a>
+          <a href="#">Starred</a><a href="#">Snoozed</a><a href="#">Sent</a><a href="#">Drafts <span>3</span></a>
+        </nav>
+        <div class="mail-main">
+          <table class="list" aria-label="Inbox">
+            <tbody id="inbox">
+              <tr class="zA unread"><td class="who">Priya Sharma</td><td>Offer letter and joining details <span class="snip">– Hi! Please find the offer attached and share your PAN…</span></td><td class="when">2:14 PM</td></tr>
+              <tr class="zA unread"><td class="who">Northwind Bank</td><td>Statement for a/c ending 7890 <span class="snip">– Your December statement is ready…</span></td><td class="when">1:02 PM</td></tr>
+              <tr class="zA"><td class="who">Rahul Verma</td><td>Re: Q3 layoffs list (confidential) <span class="snip">– Please don't forward. Names below…</span></td><td class="when">11:40 AM</td></tr>
+              <tr class="zA"><td class="who">Dr. Mehta's Clinic</td><td>Your test results <span class="snip">– Appointment on 18 Dec 2026 at 14:30…</span></td><td class="when">10:05 AM</td></tr>
+              <tr class="zA"><td class="who">CloudOps Alerts</td><td>[ALERT] Key rotation needed <span class="snip">– Key AKIAIOSFODNN7EXAMPLE is 90 days old</span></td><td class="when">Dec 17</td></tr>
+              <tr class="zA"><td class="who">ShopKart</td><td>Order #A-20931 is out for delivery <span class="snip">– Arriving today by 14:30</span></td><td class="when">Dec 17</td></tr>
+            </tbody>
+          </table>
+          <div class="open">
+            <h2>Offer letter and joining details</h2>
+            <div class="from">
+              <span class="avatar">P</span>
+              <div><span class="gD">Priya Sharma</span> <span class="g2">&lt;priya.sharma@northwind-hr.com&gt; · to me</span></div>
+            </div>
+            <div class="a3s">
+              <p>Hi Arjun,</p>
+              <p>Congratulations! To finish onboarding, please confirm the details we have on file:</p>
+              <p>Name: Arjun Iyer<br />DOB: 14/03/1992<br />Address: 12 MG Road, Bengaluru 560001<br />
+                Phone: +91 98765 43210<br />Aadhaar 2345 6789 0124 · PAN: ABCPE1234F</p>
+              <p>Your joining bonus goes to UPI ID priya.sharma@okhdfcbank (payroll account, IFSC HDFC0001234).</p>
+              <p>Regards,<br />Priya · HR, Northwind</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Chat ============ -->
+    <section data-app="chat" hidden>
+      <p class="look">The channel and DM list and the message list blur, using the built-in
+        Slack rules. The message box at the bottom is a <i>closed</i> web component; the email typed in it still
+        blurs. Turn the Slack rules off in Settings to see only the token, password and phone blur.</p>
+      <div class="chat">
+        <div class="ws">
+          <h3>Acme Team ▾</h3>
+          <ul class="p-channel_sidebar__list">
+            <li class="sec">Channels</li>
+            <li># general</li><li class="here"># deploys</li><li># hiring-confidential</li><li># finance</li>
+            <li class="sec">Direct messages</li>
+            <li>● Priya Sharma</li><li>● Rahul Verma (CFO)</li><li>○ Legal – acquisitions</li>
+          </ul>
+        </div>
+        <div class="room">
+          <header># deploys</header>
+          <div class="c-virtual_list__scroll_container" role="list">
+            <div class="msg" role="listitem"><span class="avatar" style="background:#e11d48">R</span>
+              <div><b>Rahul Verma</b><time>10:12</time><div>Prod is down again, can someone check?</div></div></div>
+            <div class="msg" role="listitem"><span class="avatar" style="background:#0891b2">D</span>
+              <div><b>Dev Patel</b><time>10:14</time><div>Here are the creds from the vault, rotate after:</div>
+                <pre>DATABASE_URL=postgres://admin:S3cretPass@db.internal:5432/app
+STRIPE_SECRET_KEY=sk_live_DEMO-not-a-real-key-Lz
+Authorization: Bearer abcdef0123456789abcdef0123</pre></div></div>
+            <div class="msg" role="listitem"><span class="avatar" style="background:#7c3aed">P</span>
+              <div><b>Priya Sharma</b><time>10:20</time><div>If it's urgent call me on +91 98765 43210 🙏</div></div></div>
+          </div>
+          <chat-composer></chat-composer>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Bank ============ -->
+    <section data-app="bank" hidden>
+      <p class="look">Account number, IFSC, UPI ID, card number, PAN, Aadhaar, phone and
+        email blur on their own, and so does the available balance. No site rule is needed. Dates and
+        transaction amounts stay readable.
+        Tip: in the popup, “Always blur this site” keeps your real bank blurred even when you aren't sharing.</p>
+      <div class="bank-top"><span class="logo">🏦 Northwind Bank · NetBanking</span><span>Welcome back · Last login 18 Dec 2026, 09:41</span></div>
+      <div class="bank">
+        <div class="card">
+          <h3>Savings account</h3>
+          <div class="kv">
+            <div>Account holder: Arjun Iyer</div>
+            <div>Account number: 5012 3456 7890</div>
+            <div>IFSC HDFC0001234 · Branch: Indiranagar</div>
+            <div>UPI ID: arjun.iyer@okhdfcbank</div>
+            <div>Registered mobile: +91 98765 43210</div>
+            <div>Email: arjun.iyer@example.com</div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Available balance</h3>
+          <div class="balance">₹1,24,560.00</div>
+          <p style="color:var(--soft)">As of 18 Dec 2026, 14:30</p>
+          <h3>Linked</h3>
+          <div class="kv">
+            <div>Debit card: 4111 1111 1111 1111</div>
+            <div>PAN: ABCPE1234F</div>
+            <div>Aadhaar 2345 6789 0124</div>
+          </div>
+        </div>
+        <div class="card wide">
+          <h3>Recent transactions</h3>
+          <table class="tx">
+            <thead><tr><th>Date</th><th>Description</th><th>Ref</th><th class="amt">Amount</th></tr></thead>
+            <tbody>
+              <tr><td>18 Dec 2026</td><td>ShopKart order #A-20931</td><td>#20931</td><td class="amt debit">−₹2,499.00</td></tr>
+              <tr><td>17 Dec 2026</td><td>Salary · Northwind Ltd</td><td>#88412</td><td class="amt credit">+₹95,000.00</td></tr>
+              <tr><td>15 Dec 2026</td><td>Electricity bill</td><td>#10458</td><td class="amt debit">−₹1,320.50</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Cloud console ============ -->
+    <section data-app="cloud" hidden>
+      <p class="look">The account name and ID button (top right) blurs as an area, using the
+        built-in AWS rule. Access keys, the secret key, the database password, Stripe and AI keys, the JWT and the
+        private key blur. The region, instance IDs and the private IP stay readable.</p>
+      <div class="cloud-top">
+        <span class="logo">☁ Cloud Console</span>
+        <button data-testid="awsc-nav-account-menu-button">dev-admin @ 4444-5555-6666 ▾</button>
+      </div>
+      <div class="cloud">
+        <div class="card">
+          <h3>IAM · Access keys</h3>
+          <table class="keys">
+            <thead><tr><th>Access key ID</th><th>Created</th><th>Status</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">AKIAIOSFODNN7EXAMPLE</td><td>18 Dec 2026</td><td>Active</td></tr>
+              <tr><td class="mono">AKIAI44QH8DHBEXAMPLE</td><td>02 Sep 2026</td><td>Inactive</td></tr>
+            </tbody>
+          </table>
+          <h3 style="margin-top:14px">Instances</h3>
+          <div class="kv">
+            <div>i-0abc12de34f567890 · t3.medium · ap-south-1a · 10.0.0.12</div>
+            <div>i-0fed98cb76a543210 · t3.large · ap-south-1b · 10.0.0.13</div>
+          </div>
+        </div>
+        <pre class="term"><span class="c"># ~/.aws/credentials</span>
+[default]
+aws_access_key_id=AKIAIOSFODNN7EXAMPLE
+aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+
+<span class="c"># .env.production</span>
+DATABASE_URL=postgres://admin:S3cretPass@db.internal:5432/app
+OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuv
+JWT=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U
+AZURE_STORAGE_KEY=abcd1234efgh
+MAX_TOKENS=4096
+
+<span class="c"># deploy key</span>
+-----BEGIN PRIVATE KEY-----
+MIIEvQIBADANBgkqhkiG9w0BAQEFAASC
+-----END PRIVATE KEY-----</pre>
+      </div>
+    </section>
+
+    <!-- ============ Checkout ============ -->
+    <section data-app="checkout" hidden>
+      <p class="look">The name, email, phone, address, postcode, birthday and card fields
+        blur because of what they hold, even before you type. The order summary stays readable. Type a key such as
+        tok_f316c6e710603c40 into “Delivery notes” and that field blurs too.</p>
+      <div class="checkout">
+        <div class="card">
+          <h3>Shipping and payment</h3>
+          <div class="row2">
+            <label>Full name <input autocomplete="name" value="Arjun Iyer" /></label>
+            <label>Email <input type="email" autocomplete="email" value="arjun.iyer@example.com" /></label>
+          </div>
+          <div class="row2">
+            <label>Phone <input type="tel" autocomplete="tel" value="+91 98765 43210" /></label>
+            <label>Date of birth <input autocomplete="bday" value="14/03/1992" /></label>
+          </div>
+          <label>Street address <input autocomplete="street-address" value="12 MG Road, Indiranagar" /></label>
+          <div class="row2">
+            <label>City <input value="Bengaluru" /></label>
+            <label>PIN code <input autocomplete="postal-code" value="560001" /></label>
+          </div>
+          <div class="row2">
+            <label>Card number <input autocomplete="cc-number" value="4111 1111 1111 1111" /></label>
+            <label>CVV <input autocomplete="cc-csc" value="123" /></label>
+          </div>
+          <label>Delivery notes <input placeholder="type tok_f316c6e710603c40 here" /></label>
+        </div>
+        <div class="card summary">
+          <h3>Order #A-20931</h3>
+          <div><span>Noise-cancelling headphones</span><span>₹2,299.00</span></div>
+          <div><span>Delivery (today by 14:30)</span><span>₹200.00</span></div>
+          <div><b>Total</b><b>₹2,499.00</b></div>
+          <button class="pay">Place order</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Code settings ============ -->
+    <section data-app="code" hidden>
+      <p class="look">The whole settings page blurs, using the built-in GitHub settings rule.
+        Turn that rule off in Settings and only the tokens and emails blur. SSH fingerprints and dates stay readable.</p>
+      <div class="code-top">⌥ CodeHub · Settings</div>
+      <div class="code">
+        <aside><a class="active" href="#">Developer settings</a><a href="#">Emails</a><a href="#">SSH and GPG keys</a><a href="#">Secrets</a></aside>
+        <main>
+          <h3>Personal access tokens</h3>
+          <div class="token"><span><b>deploy-bot</b> · <code>ghp_abcdefghijklmnopqrstuvwxyz0123456789</code></span><span>Expires 18 Mar 2027</span></div>
+          <div class="token"><span><b>ci-runner</b> · <code>github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuv</code></span><span>Never used</span></div>
+          <h3>Emails</h3>
+          <div class="token"><span>arjun.iyer@example.com · Primary</span><span>Verified</span></div>
+          <h3>SSH keys</h3>
+          <div class="token"><span>laptop · SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8</span><span>Added 02 Sep 2026</span></div>
+        </main>
+      </div>
+    </section>
+
+    <!-- ============ Notes (AI scan) ============ -->
+    <section data-app="notes" hidden>
+      <p class="look">Nothing here has a label or a fixed format. Start a share: the notes stay blurred while the AI
+        model reads them, then only the names, address, codename and internal hostnames stay blurred. <i>Scan this
+        page now</i> in the popup runs a scan by hand and streams the reply.</p>
+      <article class="notes">
+        <h2>Weekly sync · 18 Dec 2026</h2>
+        <p>Met with Rohan Mehta and Kavya Reddy from the design team.</p>
+        <p>Project Bluebird launch slips to January. The staging build runs on stage-api.corp and the dashboards
+          on grafana.internal.</p>
+        <p>Customer escalation from Deepa Menon: her replacement ships to 221 Residency Road, Bengaluru 560025.</p>
+        <p>Action items: send the revised deck by Friday, book the review room, and update the roadmap page.</p>
+      </article>
+    </section>
+
+    <!-- ============ Edge cases ============ -->
+    <section data-app="edge" hidden>
+      <p class="look">The left box should stay fully readable: ordinary numbers, dates and
+        labels that only look a bit like private data. The right side shows typing into an editable box and web
+        components that appear later.</p>
+      <div class="edge">
+        <div class="card">
+          <h3>Should stay readable</h3>
+          <div class="kv">
+            <div>Order #A-20931 · Invoice dated 18 Dec 2026, 14:30:00</div>
+            <div>Server 10.0.0.12 (IP addresses are off by default)</div>
+            <div>Not a real card (fails the check): 4111 1111 1111 1112</div>
+            <div>Not a real Aadhaar (fails the check): 234567890125</div>
+            <div>File name: report.pdf · Email address: (see below) · Enter your name:</div>
+            <div>KEYBOARD_LAYOUT=qwerty-us · MAX_TOKENS=4096 · meet me @ybl later</div>
+            <div>Ask the front desk for a token if you forget your password.</div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Type here (editable box)</h3>
+          <p style="color:var(--soft);margin-top:0">Type an email such as boss@example.com and it blurs as you type.</p>
+          <div id="editor" contenteditable="true"></div>
+          <h3 style="margin-top:14px">Web components</h3>
+          <open-card></open-card>
+          <div id="components"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <details>
+    <summary><b>Manual checks</b> for the parts of the extension a page can't show</summary>
+    <ol>
+      <li><b>Meeting mode:</b> open <code>https://meet.google.com/abc-defg-hij</code> in another tab. This demo blurs
+        and the toolbar badge says ON; the Meet tab's badge stays blank. Close the Meet tab and blur stops.</li>
+      <li><b>Schedule:</b> in Settings, add a time window covering the next 2 minutes. Blur starts within a minute
+        and stops within a minute after the window ends.</li>
+      <li><b>Always-blurred site:</b> on <code>https://example.com</code>, open the popup and turn on “Always blur
+        example.com”. That tab blurs with nothing else on; other tabs don't.</li>
+      <li><b>Show this site:</b> on that tab, click “Show this site for 5 minutes”. It unblurs, then blurs again after
+        5 minutes. “Blur this site again” ends it early.</li>
+      <li><b>Real sites:</b> on your own Gmail, Outlook, Slack, WhatsApp Web, Teams, Discord, GitHub settings and AWS
+        console, press Ctrl+Shift+Y and check the areas listed under Settings, Built-in site rules.</li>
+      <li><b>AI detection:</b> with a key in extension/.env, start a share on the Notes screen. The text is blurred
+        until the model answers, then only the names, Project Bluebird and the internal hosts stay blurred. The popup
+        shows the scans and their cost; “Scan this page now” streams a scan by hand.</li>
+    </ol>
+  </details>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const status = (text) => ($('status').textContent = text);
+
+    // ---------- tabs ----------
+    function showTab(name) {
+      for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
+      for (const s of document.querySelectorAll('[data-app]')) s.hidden = s.dataset.app !== name;
+    }
+    for (const b of document.querySelectorAll('[data-tab]')) b.addEventListener('click', () => showTab(b.dataset.tab));
+
+    // ---------- blur indicator (reads the mark the extension puts on <html>) ----------
+    function updatePill() {
+      const on = document.documentElement.hasAttribute('data-share-safe-blur');
+      $('blur-state').textContent = on ? 'Blur: ON' : 'Blur: off';
+      $('blur-state').classList.toggle('on', on);
+    }
+    new MutationObserver(updatePill).observe(document.documentElement, { attributes: true, attributeFilter: ['data-share-safe-blur'] });
+    updatePill();
+
+    // ---------- web components (shadow DOM) ----------
+    function defineCard(tag, mode, html) {
+      customElements.define(tag, class extends HTMLElement {
+        constructor() {
+          super();
+          const root = this.attachShadow({ mode });
+          root.innerHTML = html;
+        }
+      });
+    }
+    defineCard('open-card', 'open',
+      '<style>p{margin:0 0 6px;padding:8px;border:1px solid #e5e7eb;border-radius:6px}</style>' +
+      '<p>Open component: support@example.com</p>');
+    defineCard('chat-composer', 'closed',
+      '<style>div{border:1px solid #d1d5db;border-radius:8px;padding:10px 12px;color:#374151}' +
+      'small{display:block;color:#9ca3af;margin-top:4px}</style>' +
+      '<div>Draft: sure, loop in draft.reply@example.com and use token tok_0123456789abcdef</div>' +
+      '<small>Message #deploys (closed web component)</small>');
+
+    $('component').onclick = () => {
+      showTab('edge');
+      const host = document.createElement('div');
+      $('components').append(host);
+      const root = host.attachShadow({ mode: 'closed' });
+      setTimeout(() => {
+        const p = document.createElement('p');
+        p.textContent = 'Late component: late.person@example.com';
+        root.append(p);
+      }, 300);
+      status('A closed web component was added under Edge cases. Its email should blur.');
+    };
+
+    // ---------- events that add content later ----------
+    $('add-email').onclick = () => {
+      showTab('mail');
+      const row = document.createElement('tr');
+      row.className = 'zA unread';
+      row.innerHTML =
+        '<td class="who">Legal – acquisitions</td><td>Project Falcon term sheet <span class="snip">– ' +
+        'Wire to account 5012 3456 7890 before Friday…</span></td><td class="when">just now</td>';
+      $('inbox').prepend(row);
+      status('A new email arrived at the top of the inbox. If blur is on, it is blurred already.');
+    };
+
+    $('alert').onclick = () => {
+      const a = document.createElement('div');
+      a.className = 'toast';
+      a.setAttribute('role', 'alert');
+      a.textContent = 'New message from Priya: the merger closes Friday.';
+      document.body.append(a);
+      setTimeout(() => a.remove(), 5000);
+    };
+
+    // ---------- screen share ----------
+    let stream = null;
+    $('share').onclick = async () => {
+      try {
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+        status('Sharing. This demo and your other tabs blur now. On a real site, the tab you share from ' +
+          '(usually your meeting) stays readable unless “Also blur the tab that is sharing” is on.');
+      } catch (e) {
+        status('Share cancelled.');
+      }
+    };
+    $('stop').onclick = () => {
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+      status('Share stopped. Blur turns off within about 2 seconds.');
+    };
+  </script>
+</body>
+</html>

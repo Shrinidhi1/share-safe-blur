@@ -1,0 +1,189 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>AI provider tests</title>
+<script src="harness.js"></script>
+<script src="../extension/aiProviders.js"></script>
+<script>
+  const AP = globalThis.ShareSafeAIProviders;
+  const read = (path) => {
+    const x = new XMLHttpRequest();
+    x.open('GET', path, false);
+    x.send();
+    return x.responseText;
+  };
+  const CLAUDE = read('fixtures/claude-stream.txt');
+  const GEMINI = read('fixtures/gemini-stream.txt');
+  const REPLY =
+    '{"items":[{"text":"Arjun Iyer","category":"name","reason":"person\'s full name"},' +
+    '{"text":"Project Falcon","category":"internal","reason":"internal codename"}]}';
+  const REQ = {
+    system: 'SYSTEM PROMPT TEXT',
+    messages: [
+      { role: 'user', text: 'first turn' },
+      { role: 'assistant', text: 'bad reply' },
+      { role: 'user', text: 'retry turn' },
+    ],
+    key: 'k-123',
+  };
+  const chunks = (s, n) => Array.from({ length: Math.ceil(s.length / n) }, (_, i) => s.slice(i * n, i * n + n));
+  function parseAll(provider, text, size) {
+    const p = AP.createSSEParser(provider);
+    return chunks(text, size).flatMap((c) => p.push(c));
+  }
+  const streamResponse = (text, status = 200) =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          for (const part of chunks(text, 50)) c.enqueue(new TextEncoder().encode(part));
+          c.close();
+        },
+      }),
+      { status }
+    );
+
+  test('provider table', () => {
+    assertEqual(AP.PROVIDERS.claude.defaultModel, 'claude-haiku-5-5');
+    assertEqual(AP.PROVIDERS.gemini.defaultModel, 'gemini-3.8-flash');
+    assertEqual(AP.PROVIDERS.claude.envKey, 'ANTHROPIC_API_KEY');
+    assertEqual(AP.PROVIDERS.gemini.envKey, 'GEMINI_API_KEY');
+    assertEqual(AP.DEFAULT_PRICES['claude-haiku-5-5'].input, 0.1);
+    assertEqual(AP.DEFAULT_PRICES['gemini-3.8-flash'].output, 3.75);
+  });
+  test('claude request shape', () => {
+    const { url, init } = AP.buildRequest('claude', Object.assign({ model: 'claude-haiku-5-5' }, REQ));
+    assertEqual(url, 'https://api.anthropic.com/v1/messages');
+    assertEqual(init.method, 'POST');
+    assertEqual(init.headers['x-api-key'], 'k-123');
+    assertEqual(init.headers['anthropic-version'], '2026-10-21');
+    assertEqual(init.headers['anthropic-dangerous-direct-browser-access'], 'true');
+    assertEqual(init.headers['content-type'], 'application/json');
+    const body = JSON.parse(init.body);
+    assertEqual(body.model, 'claude-haiku-5-5');
+    assertEqual(body.stream, true);
+    assertEqual(body.max_tokens, 4096);
+    assertEqual(body.output_config, { effort: 'low' });
+    assertEqual(body.system, 'SYSTEM PROMPT TEXT');
+    assertEqual(body.messages, [
+      { role: 'user', content: 'first turn' },
+      { role: 'assistant', content: 'bad reply' },
+      { role: 'user', content: 'retry turn' },
+    ]);
+  });
+  test('gemini request shape', () => {
+    const { url, init } = AP.buildRequest('gemini', Object.assign({ model: 'gemini-3.8-flash' }, REQ));
+    assertEqual(url, 'https://generativelanguage.googleapis.com/v1beta/interactions');
+    assertEqual(init.headers['x-goog-api-key'], 'k-123');
+    const body = JSON.parse(init.body);
+    assertEqual(body.stream, true);
+    assertEqual(body.model, 'gemini-3.8-flash');
+    assertEqual(body.generation_config.thinking_level, 'low');
+    const all = JSON.stringify(body);
+    for (const s of ['SYSTEM PROMPT TEXT', 'first turn', 'bad reply', 'retry turn']) assert(all.includes(s), s);
+  });
+  test('claude SSE parser', () => {
+    const ev = parseAll('claude', CLAUDE, 7);
+    assertEqual(ev.filter((e) => e.type === 'text').map((e) => e.text).join(''), REPLY);
+    assertEqual(ev.filter((e) => e.type === 'usage'), [{ type: 'usage', input: 812, output: 64 }]);
+    assertEqual(ev.filter((e) => e.type === 'error'), []);
+  });
+  test('gemini SSE parser (unconfirmed fixture)', () => {
+    const ev = parseAll('gemini', GEMINI, 5);
+    assertEqual(ev.filter((e) => e.type === 'text').map((e) => e.text).join(''), REPLY);
+    assertEqual(ev.filter((e) => e.type === 'usage'), [{ type: 'usage', input: 820, output: 100 }]);
+  });
+  test('SSE error events', () => {
+    const c = AP.createSSEParser('claude').push(
+      'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n'
+    );
+    assertEqual(c, [{ type: 'error', message: 'Overloaded' }]);
+    const g = AP.createSSEParser('gemini').push('event: error\ndata: {"error":{"code":500,"message":"Internal"}}\n\n');
+    assertEqual(g, [{ type: 'error', message: 'Internal' }]);
+  });
+  test('errorMessage', () => {
+    assert(AP.errorMessage(401, '').includes('API key was rejected'));
+    assert(AP.errorMessage(403, '').includes('API key was rejected'));
+    assert(AP.errorMessage(429, '').includes('rate limited'));
+    const m = AP.errorMessage(500, '{"error":{"message":"overloaded"}}');
+    assert(m.includes('500') && m.includes('overloaded'), m);
+    assert(AP.errorMessage(502, '<html>bad gateway</html>').includes('502'));
+  });
+  test('cost', () => {
+    const c = AP.cost({ input: 1000000, output: 2000000 }, AP.DEFAULT_PRICES['claude-haiku-5-5']);
+    assert(Math.abs(c - 1.1) < 1e-9, String(c));
+    assertEqual(AP.cost({ input: 10, output: 10 }, null), 0);
+  });
+  test('parseEnv', () => {
+    const env = AP.parseEnv(
+      '# keys\n\nANTHROPIC_API_KEY = sk-test-1 \nexport GEMINI_API_KEY="g-2"\nEMPTY=\nnot a line\n'
+    );
+    assertEqual(env, { ANTHROPIC_API_KEY: 'sk-test-1', GEMINI_API_KEY: 'g-2', EMPTY: '' });
+  });
+  test('streamText streams text and resolves usage', async () => {
+    const seen = [];
+    let asked = null;
+    const usage = await AP.streamText(
+      'claude',
+      Object.assign({ model: 'claude-haiku-5-5' }, REQ),
+      {
+        fetchImpl: async (url, init) => {
+          asked = { url, init };
+          return streamResponse(CLAUDE);
+        },
+        onEvent: (e) => seen.push(e),
+      }
+    );
+    assertEqual(usage, { input: 812, output: 64 });
+    assertEqual(seen.map((e) => e.text).join(''), REPLY);
+    assertEqual(asked.url, 'https://api.anthropic.com/v1/messages');
+    assert(asked.init.signal, 'passes an abort signal');
+  });
+  test('streamText maps HTTP errors', async () => {
+    let err = null;
+    try {
+      await AP.streamText('claude', REQ, { fetchImpl: async () => new Response('{}', { status: 401 }), onEvent() {} });
+    } catch (e) {
+      err = e;
+    }
+    assert(err && err.message.includes('API key was rejected'), String(err));
+  });
+  test('streamText times out without a response', async () => {
+    let err = null;
+    try {
+      await AP.streamText('claude', REQ, { fetchImpl: () => new Promise(() => {}), onEvent() {}, firstByteMs: 50 });
+    } catch (e) {
+      err = e;
+    }
+    assert(err && err.message.includes('no response'), String(err));
+  });
+  test('streamText stops when cancelled', async () => {
+    const ctrl = new AbortController();
+    ctrl.abort();
+    let err = null;
+    try {
+      await AP.streamText('claude', REQ, { fetchImpl: async () => streamResponse(CLAUDE), onEvent() {}, signal: ctrl.signal });
+    } catch (e) {
+      err = e;
+    }
+    assert(err && err.message.includes('cancelled'), String(err));
+  });
+  test('streamText reports a network failure', async () => {
+    let err = null;
+    try {
+      await AP.streamText('gemini', REQ, { fetchImpl: async () => { throw new TypeError('Failed to fetch'); }, onEvent() {} });
+    } catch (e) {
+      err = e;
+    }
+    assert(err && err.message.includes('Could not reach'), String(err));
+  });
+  test('streamText rejects a stream error event', async () => {
+    let err = null;
+    const body = 'event: error\ndata: {"type":"error","error":{"message":"Overloaded"}}\n\n';
+    try {
+      await AP.streamText('claude', REQ, { fetchImpl: async () => streamResponse(body), onEvent() {} });
+    } catch (e) {
+      err = e;
+    }
+    assert(err && err.message.includes('Overloaded'), String(err));
+  });
+  runTests();
+</script>

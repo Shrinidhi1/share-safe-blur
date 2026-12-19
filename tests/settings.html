@@ -1,0 +1,126 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>settings tests</title>
+<script src="harness.js"></script>
+<script src="../extension/settings.js"></script>
+<script>
+  const P = globalThis.ShareSafeSettings;
+
+  test('no detection rules are left in the settings module', () => {
+    for (const k of ['RULES', 'findMatches', 'maskString', 'buildConfig', 'luhn', 'ibanValid', 'verhoeff']) {
+      assert(!(k in P), k + ' still exported');
+    }
+  });
+  test('enabledKinds follows the category switches, and "other" is always on', () => {
+    assertEqual(P.enabledKinds(P.normalizeSettings(null)), ['email', 'secret', 'account', 'id_number', 'name', 'address', 'phone', 'internal', 'other']);
+    const s = P.normalizeSettings({ categories: { emails: false, personal: false, ips: true } });
+    assertEqual(P.enabledKinds(s), ['secret', 'account', 'id_number', 'phone', 'internal', 'ip_address', 'other']);
+  });
+  test('defaults: phones on, new categories on', () => {
+    const s = P.normalizeSettings(null);
+    assertEqual(s.categories, {
+      emails: true,
+      secrets: true,
+      accounts: true,
+      ids: true,
+      personal: true,
+      phones: true,
+      internal: true,
+      ips: false,
+    });
+    assertEqual(s.meetingMode, true);
+    assertEqual(s.meetingSites, ['meet.google.com', 'zoom.us/wc', 'zoom.us/j']);
+    assertEqual(s.schedule, []);
+    assertEqual(s.alwaysSites, []);
+    assertEqual(s.siteRules, {});
+  });
+  const AI_DEFAULT = {
+    provider: 'claude',
+    claudeModel: 'claude-haiku-5-5',
+    geminiModel: 'gemini-3.8-flash',
+    prices: {
+      'claude-haiku-5-5': { input: 0.1, output: 0.5 },
+      'gemini-3.8-flash': { input: 0.75, output: 3.75 },
+    },
+  };
+  test('ai defaults', () => {
+    assertEqual(P.normalizeSettings(null).ai, AI_DEFAULT);
+  });
+  test('ai settings cleaned', () => {
+    const ai = P.normalizeSettings({
+      ai: {
+        provider: 'openai',
+        claudeModel: '  ',
+        geminiModel: ' gemini-x ',
+        prices: {
+          'claude-haiku-5-5': { input: -1, output: 0.6 },
+          'gemini-x': { input: 1, output: 2 },
+          bad: 'no',
+        },
+      },
+    }).ai;
+    assertEqual(ai.provider, 'claude');
+    assertEqual(ai.claudeModel, 'claude-haiku-5-5');
+    assertEqual(ai.geminiModel, 'gemini-x');
+    assertEqual(ai.prices['claude-haiku-5-5'], { input: 0.1, output: 0.6 });
+    assertEqual(ai.prices['gemini-x'], { input: 1, output: 2 });
+    assert(!('bad' in ai.prices), 'bad entry dropped');
+    assertEqual(P.normalizeSettings({ ai: { provider: 'gemini' } }).ai.provider, 'gemini');
+  });
+  test('aiPrice applies the dated Gemini price rise unless the user changed the price', () => {
+    const ai = P.normalizeSettings(null).ai;
+    const g = 'gemini-3.8-flash';
+    assertEqual(P.aiPrice(ai, g, new Date(2026, 11, 31, 23, 0)), { input: 0.75, output: 3.75 });
+    assertEqual(P.aiPrice(ai, g, new Date(2027, 0, 1, 0, 30)), { input: 1.5, output: 7.5 });
+    const edited = P.normalizeSettings({ ai: { prices: { [g]: { input: 0.9, output: 4 } } } }).ai;
+    assertEqual(P.aiPrice(edited, g, new Date(2027, 5, 1)), { input: 0.9, output: 4 });
+    assertEqual(P.aiPrice(ai, 'claude-haiku-5-5', new Date(2027, 5, 1)), { input: 0.1, output: 0.5 });
+    assertEqual(P.aiPrice(ai, 'unknown-model', new Date()), null);
+  });
+  test('alwaysSites cleaned', () => {
+    assertEqual(P.normalizeSettings({ alwaysSites: [' WWW.Bank.com ', '', 5] }).alwaysSites, ['bank.com']);
+  });
+  test('meetingSites cleaned', () => {
+    assertEqual(P.normalizeSettings({ meetingSites: [' Teams.Microsoft.com ', ''] }).meetingSites, [
+      'teams.microsoft.com',
+    ]);
+  });
+  test('schedule validated', () => {
+    const s = P.normalizeSettings({
+      schedule: [
+        { days: [1, 1, 9], start: '09:00', end: '17:00' },
+        { days: [], start: 'x', end: 'y' },
+      ],
+    });
+    assertEqual(s.schedule, [{ days: [1], start: '09:00', end: '17:00' }]);
+  });
+  test('siteRules keeps booleans only', () => {
+    assertEqual(P.normalizeSettings({ siteRules: { 'gmail-list': false, x: 'no' } }).siteRules, {
+      'gmail-list': false,
+    });
+  });
+  test('old settings get new defaults', () => {
+    const s = P.normalizeSettings({ autoDetect: false, categories: { emails: false } });
+    assertEqual(s.autoDetect, false);
+    assertEqual(s.categories.emails, false);
+    assertEqual(s.categories.ids, true);
+    assertEqual(s.meetingMode, true);
+  });
+
+  test('migrate turns phones on for v1 settings', () => {
+    const m = P.migrateSettings({ categories: { phones: false, emails: false } });
+    assertEqual(m.categories.phones, true);
+    assertEqual(m.categories.emails, false);
+    assertEqual(m.settingsVersion, 2);
+  });
+  test('migrate leaves v2 settings alone', () => {
+    const m = P.migrateSettings({ settingsVersion: 2, categories: { phones: false } });
+    assertEqual(m.categories.phones, false);
+  });
+  test('normalize keeps the settings version', () => {
+    assertEqual(P.normalizeSettings({ settingsVersion: 2 }).settingsVersion, 2);
+    assertEqual(P.normalizeSettings(null).settingsVersion, 2);
+  });
+
+  runTests();
+</script>

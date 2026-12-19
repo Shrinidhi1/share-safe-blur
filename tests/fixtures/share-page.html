@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>plain share page</title>
+<!-- Used by tests/extension.ps1: an ordinary page (no demo meta) that starts a share, like a meeting app. -->
+<p id="mail">Contact: plain.sharer@example.com</p>
+<button id="share">Share</button>
+<button id="stop">Stop</button>
+<script>
+  let stream = null;
+  document.getElementById('share').onclick = async () => {
+    stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+  };
+  document.getElementById('stop').onclick = () => {
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = null;
+  };
+</script>

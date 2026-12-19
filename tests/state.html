@@ -1,0 +1,140 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>state tests</title>
+<script src="harness.js"></script>
+<script src="../extension/settings.js"></script>
+<script src="../extension/state.js"></script>
+<script>
+  const P = globalThis.ShareSafeSettings;
+  const S = globalThis.ShareSafeState;
+  const D = P.DEFAULT_SETTINGS.meetingSites;
+  const NOW = Date.UTC(2026, 11, 16, 10, 0);
+  // Local-time dates. 2026-12-14 is a Monday.
+  const at = (day, hh, mm = 0) => new Date(2026, 11, 13 + day, hh, mm); // day: 0=Sun(13th) .. 6=Sat(19th)
+
+  function world(over = {}) {
+    return Object.assign(
+      {
+        settings: P.normalizeSettings(over.settings),
+        manualOn: false,
+        sessions: [],
+        meetingTabIds: [],
+        scheduleOn: false,
+        reveals: {},
+        now: NOW,
+      },
+      over,
+      { settings: P.normalizeSettings(over.settings) }
+    );
+  }
+  const tab1 = { id: 1, url: 'https://meet.google.com/abc-defg-hij' };
+  const tab2 = { id: 2, url: 'https://mail.google.com/mail/u/0/' };
+  const bank = { id: 3, url: 'https://netbanking.bank.com/home' };
+
+  test('siteKeyFor', () => {
+    assertEqual(S.siteKeyFor('https://www.Example.com/x'), 'example.com');
+    assertEqual(S.siteKeyFor('file:///C:/a.html'), 'local-file');
+    assertEqual(S.siteKeyFor('not a url'), '');
+  });
+  test('hostMatches', () => {
+    assert(S.hostMatches('a.bank.com', 'bank.com'));
+    assert(S.hostMatches('bank.com', 'bank.com'));
+    assert(!S.hostMatches('notbank.com', 'bank.com'));
+  });
+  test('meet code url', () => {
+    assert(S.isMeetingUrl('https://meet.google.com/abc-defg-hij', D));
+    assert(S.isMeetingUrl('https://meet.google.com/abc-defg-hij?authuser=0', D));
+    assert(!S.isMeetingUrl('https://meet.google.com/landing', D));
+  });
+  test('zoom web client', () => {
+    assert(S.isMeetingUrl('https://us02web.zoom.us/wc/123/join', D));
+    assert(S.isMeetingUrl('https://zoom.us/j/123456', D));
+    assert(!S.isMeetingUrl('https://zoom.us/pricing', D));
+  });
+  test('user meeting entry without path', () => {
+    assert(S.isMeetingUrl('https://teams.microsoft.com/v2/', ['teams.microsoft.com']));
+    assert(!S.isMeetingUrl('not a url', D));
+  });
+  test('subdomain always site', () => {
+    assert(S.isAlwaysSite('https://netbanking.hdfcbank.com/x', ['hdfcbank.com']));
+    assert(!S.isAlwaysSite('https://nothdfcbank.com', ['hdfcbank.com']));
+  });
+  test('weekday window', () => {
+    const sch = [{ days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00' }];
+    assert(S.inSchedule(sch, at(3, 10)), 'Wed 10:00 on');
+    assert(!S.inSchedule(sch, at(3, 17)), 'Wed 17:00 off');
+    assert(!S.inSchedule(sch, at(6, 10)), 'Sat 10:00 off');
+    assert(S.inSchedule(sch, at(3, 9)), 'start inclusive');
+  });
+  test('overnight window', () => {
+    const sch = [{ days: [5], start: '22:00', end: '02:00' }];
+    assert(S.inSchedule(sch, at(5, 23)), 'Fri 23:00 on');
+    assert(S.inSchedule(sch, at(6, 1)), 'Sat 01:00 on');
+    assert(!S.inSchedule(sch, at(6, 3)), 'Sat 03:00 off');
+    assert(!S.inSchedule(sch, at(5, 1)), 'Fri 01:00 off (belongs to Thursday)');
+  });
+  test('nothing on', () => {
+    assertEqual(S.tabState(world(), tab2), { active: false, blurPage: false, mask: false, reason: null });
+  });
+  test('sharing excludes sharing tab', () => {
+    const w = world({ sessions: [{ tabId: 1 }] });
+    assertEqual(S.tabState(w, tab1).reason, null);
+    assertEqual(S.tabState(w, tab1).active, true);
+    assertEqual(S.tabState(w, tab2), { active: true, blurPage: true, mask: true, reason: 'sharing' });
+    const w2 = world({ sessions: [{ tabId: 1 }], settings: { blurSharingTab: true } });
+    assertEqual(S.tabState(w2, tab1).reason, 'sharing');
+  });
+  test('a share started by the demo page blurs its own tab', () => {
+    const w = world({ sessions: [{ tabId: 1, blurSelf: true }] });
+    assertEqual(S.tabState(w, tab1).reason, 'sharing');
+    assertEqual(S.tabState(w, tab1).blurPage, true);
+    const w2 = world({ sessions: [{ tabId: 1, blurSelf: true }, { tabId: 1 }] });
+    assertEqual(S.tabState(w2, tab1).reason, null);
+  });
+  test('sharing needs autoDetect', () => {
+    const w = world({ sessions: [{ tabId: 1 }], settings: { autoDetect: false } });
+    assertEqual(S.tabState(w, tab2), { active: false, blurPage: false, mask: false, reason: null });
+  });
+  test('meeting excludes meeting tab', () => {
+    const w = world({ meetingTabIds: [1] });
+    assertEqual(S.tabState(w, tab1).reason, null);
+    assertEqual(S.tabState(w, tab2).reason, 'meeting');
+    assertEqual(S.tabState(world({ meetingTabIds: [1], settings: { blurSharingTab: true } }), tab1).reason, 'meeting');
+    const off = world({ meetingTabIds: [1], settings: { meetingMode: false } });
+    assertEqual(S.tabState(off, tab2), { active: false, blurPage: false, mask: false, reason: null });
+  });
+  test('schedule applies to all tabs', () => {
+    const w = world({ scheduleOn: true });
+    assertEqual(S.tabState(w, tab1).reason, 'schedule');
+    assertEqual(S.tabState(w, tab2).reason, 'schedule');
+  });
+  test('manual wins', () => {
+    const w = world({ manualOn: true, sessions: [{ tabId: 1 }], meetingTabIds: [1] });
+    assertEqual(S.tabState(w, tab1).reason, 'manual');
+  });
+  test('always site only', () => {
+    const w = world({ settings: { alwaysSites: ['bank.com'] } });
+    assertEqual(S.tabState(w, bank), { active: false, blurPage: true, mask: false, reason: 'always' });
+    assertEqual(S.tabState(w, tab2).reason, null);
+  });
+  test('reveal lifts blur', () => {
+    const w = world({ settings: { alwaysSites: ['bank.com'] }, reveals: { 'netbanking.bank.com': NOW + 1000 } });
+    const st = S.tabState(w, bank);
+    assertEqual(st.blurPage, false);
+    assertEqual(st.reason, 'always');
+  });
+  test('reveal also lifts sharing blur for that site only', () => {
+    const w = world({ sessions: [{ tabId: 1 }], reveals: { 'mail.google.com': NOW + 1000 } });
+    assertEqual(S.tabState(w, tab2).blurPage, false);
+    assertEqual(S.tabState(w, bank).blurPage, true);
+  });
+  test('expired reveal is ignored', () => {
+    const w = world({ settings: { alwaysSites: ['bank.com'] }, reveals: { 'netbanking.bank.com': NOW - 1 } });
+    assertEqual(S.tabState(w, bank).blurPage, true);
+  });
+  test('mask follows maskNotifications', () => {
+    const w = world({ manualOn: true, settings: { maskNotifications: false } });
+    assertEqual(S.tabState(w, tab2).mask, false);
+  });
+  runTests();
+</script>

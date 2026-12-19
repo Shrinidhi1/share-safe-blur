@@ -1,0 +1,42 @@
+/* Share-Safe Blur. Every rule is inert until the extension marks the page. */
+
+/* What the AI model found, and text it has not checked yet (registered only while blurring). */
+::highlight(share-safe-blur),
+::highlight(share-safe-blur-wait) {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  text-shadow: 0 0 7px rgba(120, 134, 142, 0.95) !important;
+  background-color: rgba(120, 134, 142, 0.2) !important;
+}
+
+/* Areas you picked, built-in site-rule areas, and the fallback for browsers without the highlight API. */
+html[data-share-safe-blur~='on'] [data-ssb-pick],
+html[data-share-safe-blur~='on'] [data-ssb-area],
+html[data-share-safe-blur~='on'] [data-ssb-text] {
+  filter: blur(9px) !important;
+}
+
+/* Form fields: always-private types, plus any field whose value or purpose looks sensitive. */
+html[data-share-safe-blur~='fields'] input[type='password'],
+html[data-share-safe-blur~='fields'] input[type='email'],
+html[data-share-safe-blur~='fields'] input[autocomplete~='cc-number'],
+html[data-share-safe-blur~='fields'] input[autocomplete~='cc-csc'],
+html[data-share-safe-blur~='fields'] input[autocomplete~='one-time-code'],
+html[data-share-safe-blur~='fields'] input[autocomplete~='email'],
+html[data-share-safe-blur~='fields'] [data-ssb-field] {
+  filter: blur(5px) !important;
+}
+
+/* Toasts and pop-up alerts, where message previews usually appear. */
+html[data-share-safe-blur~='alerts'] [role='alert'],
+html[data-share-safe-blur~='alerts'] [role='alertdialog'],
+html[data-share-safe-blur~='alerts'] [role='status'],
+html[data-share-safe-blur~='alerts'] [aria-live='polite'],
+html[data-share-safe-blur~='alerts'] [aria-live='assertive'] {
+  filter: blur(8px) !important;
+}
+
+/* Something you revealed on purpose with Alt+click (for 10 seconds). */
+html[data-share-safe-blur] [data-ssb-revealed] {
+  filter: none !important;
+}

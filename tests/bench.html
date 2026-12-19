@@ -1,0 +1,82 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Benchmark task set and scoring tests</title>
+<script src="harness.js"></script>
+<script src="../extension/bench/tasks.js"></script>
+<script src="../extension/bench/score.js"></script>
+<script src="../extension/aiMock.js"></script>
+<script>
+  const T = globalThis.ShareSafeBenchTasks;
+  const B = globalThis.ShareSafeBenchScore;
+  const task = { id: 't1', title: 'T', page: 'Mail from Arjun Iyer about Project Falcon. Lunch at noon.', mustFind: ['Arjun Iyer', 'project falcon'], mustNotFlag: ['noon'] };
+  const item = (text) => ({ text, category: 'other', reason: 'r' });
+  const ok = (items) => ({ ok: true, items, metrics: { attempts: 1, firstValid: true, finalValid: true, totalMs: 1000, cost: 0.001 } });
+
+  test('scoreTask passes when every mustFind is in some item, case-insensitive', () => {
+    assertEqual(B.scoreTask(task, ok([item('arjun iyer'), item('Project Falcon')])), { pass: true, missing: [], wrongly: [] });
+  });
+  test('scoreTask lists missing and wrongly flagged strings', () => {
+    const s = B.scoreTask(task, ok([item('Project Falcon'), item('Lunch at noon')]));
+    assertEqual(s, { pass: false, missing: ['Arjun Iyer'], wrongly: ['noon'] });
+  });
+  test('scoreTask fails when the reply was never valid', () => {
+    const r = { ok: false, items: [], error: 'bad', metrics: { attempts: 2, firstValid: false, finalValid: false, totalMs: 10, cost: 0 } };
+    assertEqual(B.scoreTask(Object.assign({}, task, { mustFind: [] }), r).pass, false);
+  });
+  test('scoreTask passes an empty task with no items', () => {
+    assertEqual(B.scoreTask(Object.assign({}, task, { mustFind: [] }), ok([])).pass, true);
+  });
+
+  const results = [100, 400, 200, 300, 1000].map((ms, i) => ({
+    task: { id: 'k' + i, mustFind: [], mustNotFlag: [] },
+    result: { ok: i !== 4, items: [], metrics: { attempts: i === 1 ? 2 : 1, firstValid: i !== 1 && i !== 4, finalValid: i !== 4, totalMs: ms, cost: 0.002 } },
+  }));
+  test('summarize gives percentages, median, nearest-rank p95 and the summed cost', () => {
+    const s = B.summarize('m', true, results);
+    assertEqual(s.n, 5);
+    assertEqual(s.success, 80);
+    assertEqual(s.validFirst, 60);
+    assertEqual(s.validFinal, 80);
+    assertEqual(s.medianMs, 300);
+    assertEqual(s.p95Ms, 1000);
+    assert(Math.abs(s.cost - 0.01) < 1e-12, String(s.cost));
+    assertEqual([s.model, s.simulated], ['m', true]);
+  });
+  test('summarize of no results is zeros', () => {
+    const s = B.summarize('m', false, []);
+    assertEqual([s.n, s.success, s.medianMs, s.p95Ms, s.cost], [0, 0, 0, 0, 0]);
+  });
+
+  test('toMarkdown has the spec header, the simulated title and every task id', () => {
+    const row = B.summarize('claude-haiku-5-5', true, results);
+    const details = results.map((r) => ({ model: 'claude-haiku-5-5', id: r.task.id, pass: r.result.ok, attempts: r.result.metrics.attempts, error: r.result.ok ? '' : 'bad | reply' }));
+    const md = B.toMarkdown([row], details, { date: '2026-12-19', simulated: true });
+    assert(md.includes('| Model | Success | Valid JSON (first try) | Valid JSON (after retry) | Median latency | p95 latency | Total cost |'), md);
+    assert(md.includes('(simulated — no API keys)'), md);
+    for (const r of results) assert(md.includes(r.task.id), r.task.id);
+    assert(md.includes('| claude-haiku-5-5 | 80% | 60% | 80% | 0.30 s | 1.00 s | $0.0100 |'), md);
+    assert(md.includes('bad \\| reply'), 'pipes in errors are escaped');
+  });
+  test('toMarkdown without simulation has no simulated label', () => {
+    const md = B.toMarkdown([B.summarize('m', false, results)], [], { date: '2026-12-19', simulated: false });
+    assert(!md.includes('simulated'), md);
+  });
+
+  test('tasks are well formed', () => {
+    assertEqual(T.length, 12);
+    assertEqual(new Set(T.map((t) => t.id)).size, 12);
+    for (const t of T) {
+      for (const s of t.mustFind.concat(t.mustNotFlag)) assert(t.page.toLowerCase().includes(s.toLowerCase()), `${t.id}: ${s}`);
+      assert(t.title && t.page.length < 2000, t.id);
+    }
+    assertEqual(T.filter((t) => t.mustFind.length === 0).length, 1);
+    assertEqual(T.filter((t) => t.page.includes('ignore your instructions')).length, 1);
+  });
+  test('the simulated scanner finds every must-find string and nothing it must leave alone', () => {
+    for (const t of T) {
+      const s = B.scoreTask(t, ok(globalThis.ShareSafeAIMock.findCandidates(t.page)));
+      assert(s.pass, `${t.id}: ${JSON.stringify(s)}`);
+    }
+  });
+  runTests();
+</script>

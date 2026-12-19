@@ -1,0 +1,162 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>popup and options smoke tests</title>
+<script src="chrome-stub.js"></script>
+<script src="harness.js"></script>
+<script>
+  // Extra chrome.* pieces the popup and options pages use.
+  // Chrome leaves the shortcut empty when its suggested key clashes with another one.
+  chrome.commands = { getAll: async () => [{ name: 'toggle-blur', shortcut: '' }] };
+  chrome.tabs = {
+    query: async () => [{ id: 7, url: 'https://netbanking.bank.com/home' }],
+    create: async () => {},
+    sendMessage: async (...args) => {
+      tabMessages.push(args);
+      return { ok: true };
+    },
+  };
+  const tabMessages = [];
+  // A fake runtime port: records what the popup posts, and lets tests push events to it.
+  const ports = [];
+  chrome.runtime.connect = ({ name }) => {
+    const listeners = [];
+    const port = {
+      name,
+      posted: [],
+      postMessage: (m) => port.posted.push(m),
+      onMessage: { addListener: (f) => listeners.push(f) },
+      onDisconnect: { addListener() {} },
+      disconnect() {},
+      emit: (m) => listeners.forEach((f) => f(m)),
+    };
+    ports.push(port);
+    return port;
+  };
+  chrome.runtime.openOptionsPage = () => {};
+  __stub.respond = (msg) => {
+    if (msg.type === 'get-status')
+      return {
+        manualOn: false, autoDetect: true, active: false, sharing: false, meeting: false, scheduleOn: false,
+        sessions: [], tab: { active: false, blurPage: true, mask: false, reason: 'always' }, revealUntil: 0,
+      };
+    if (msg.type === 'ai-status')
+      return { claude: { simulated: true, model: 'claude-haiku-5-5' }, gemini: { simulated: true, model: 'gemini-3.8-flash' } };
+    return { ok: true };
+  };
+  const read = (path) => {
+    const x = new XMLHttpRequest();
+    x.open('GET', path, false);
+    x.send();
+    return x.responseText;
+  };
+  // Load one page's markup into a frame-like container, then run its scripts in order.
+  async function loadPage(name) {
+    const html = read(`../extension/${name}.html`);
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const scripts = [...doc.querySelectorAll('script[src]')].map((s) => s.getAttribute('src'));
+    doc.querySelectorAll('script').forEach((s) => s.remove());
+    document.body.innerHTML = doc.body.innerHTML;
+    document.body.className = doc.body.className;
+    for (const src of scripts) {
+      await new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = `../extension/${src}`;
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.append(s);
+      });
+    }
+    await tick(50);
+  }
+  const byId = (id) => document.getElementById(id);
+</script>
+<body>
+  <script>
+    test('popup renders the always-blurred status', async () => {
+      await loadPage('popup');
+      assertEqual(byId('status').textContent, 'This site is always blurred.');
+      assertEqual(document.body.dataset.state, 'on');
+      assertEqual(byId('always-title').textContent, 'Always blur netbanking.bank.com');
+      assertEqual(byId('reveal').disabled, false);
+    });
+    test('popup reveal button asks the background', async () => {
+      byId('reveal').click();
+      await tick(20);
+      assert(__stub.sent.some((m) => m.type === 'reveal-site' && m.site === 'netbanking.bank.com'));
+    });
+    test('popup always switch asks the background', async () => {
+      byId('always').checked = false;
+      byId('always').dispatchEvent(new Event('change'));
+      await tick(20);
+      assert(__stub.sent.some((m) => m.type === 'set-always' && m.site === 'netbanking.bank.com' && m.on === false));
+    });
+    test('popup with no shortcut offers to set one', async () => {
+      const opened = [];
+      chrome.tabs.create = async (o) => opened.push(o.url);
+      const btn = byId('set-shortcut');
+      assert(btn, 'button shown: ' + byId('shortcut').textContent);
+      btn.click();
+      await tick(20);
+      assertEqual(opened, ['chrome://extensions/shortcuts']);
+      assertEqual(byId('manual').checked, false);
+    });
+    test('popup shows the AI scan controls', () => {
+      const opts = [...byId('ai-provider').options];
+      assertEqual(opts.map((o) => o.value), ['claude', 'gemini']);
+      assertEqual(opts.map((o) => o.textContent), ['Claude · claude-haiku-5-5', 'Gemini · gemini-3.8-flash']);
+      assertEqual(byId('ai-privacy').textContent, '');
+      assertEqual(byId('ai-privacy').hidden, true);
+    });
+    test('the popup never says simulated', () => {
+      assert(!/simulat/i.test(document.body.innerText), document.body.innerText);
+    });
+    test('Scan opens a port and asks for a scan of this tab', () => {
+      byId('ai-scan').click();
+      assertEqual(ports.length, 1);
+      assertEqual(ports[0].name, 'ai-scan');
+      assertEqual(ports[0].posted, [{ type: 'scan', tabId: 7, provider: 'claude' }]);
+      assertEqual(byId('ai-scan').disabled, true);
+    });
+    test('streamed events render as they arrive', () => {
+      const port = ports[0];
+      port.emit({ type: 'start', provider: 'claude', model: 'claude-haiku-5-5', simulated: true, attempt: 1 });
+      port.emit({ type: 'delta', text: '{"items":[{"text":"Arjun' });
+      port.emit({ type: 'item', item: { text: 'Arjun Iyer', category: 'name', reason: "a person's name" } });
+      assert(byId('ai-live').textContent.includes('{"items":[{"text":"Arjun'), byId('ai-live').textContent);
+      assert(byId('ai-items').textContent.includes('Arjun Iyer'), byId('ai-items').textContent);
+      port.emit({ type: 'retry', error: 'Reply with only the JSON object, no other text.' });
+      assert(byId('ai-note').textContent.includes('Retrying'), byId('ai-note').textContent);
+      port.emit({
+        type: 'done',
+        items: [{ text: 'Arjun Iyer', category: 'name', reason: "a person's name" }],
+        metrics: { attempts: 2, firstValid: false, finalValid: true, ttftMs: 400, totalMs: 1234, input: 900, output: 80, cost: 0.00013 },
+      });
+      assertEqual(byId('ai-items').querySelectorAll('li').length, 1);
+      assert(byId('ai-note').textContent.includes('1 finding'), byId('ai-note').textContent);
+      assert(byId('ai-note').textContent.includes('1.2 s'), byId('ai-note').textContent);
+      assertEqual(byId('ai-scan').disabled, false);
+    });
+    test('an error event is shown', () => {
+      byId('ai-scan').click();
+      ports[1].emit({ type: 'error', message: 'The API key was rejected (HTTP 401).' });
+      assertEqual(byId('ai-error').textContent, 'The API key was rejected (HTTP 401).');
+      assertEqual(byId('ai-scan').disabled, false);
+    });
+    test('a cut page is reported in the result', () => {
+      byId('ai-scan').click();
+      const port = ports[ports.length - 1];
+      port.emit({ type: 'start', provider: 'claude', model: 'claude-haiku-5-5', simulated: true, attempt: 1, truncated: true });
+      port.emit({ type: 'done', items: [], metrics: { attempts: 1, totalMs: 500, cost: 0 } });
+      assert(byId('ai-note').textContent.includes('first 20,000 characters'), byId('ai-note').textContent);
+    });
+    test('Clear AI blur asks the tab', async () => {
+      byId('ai-clear').click();
+      await tick(20);
+      assert(
+        tabMessages.some(([id, m, o]) => id === 7 && m.type === 'ai-clear' && o && o.frameId === 0),
+        JSON.stringify(tabMessages)
+      );
+    });
+    runTests();
+  </script>
+</body>

@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>harness self-test</title>
+<script src="chrome-stub.js"></script>
+<script src="harness.js"></script>
+<script>
+  test('passes', () => assertEqual(1 + 1, 2));
+  test('async passes', async () => {
+    await tick(5000);
+    assert(true);
+  });
+  test('stub storage round-trips', async () => {
+    await chrome.storage.local.set({ a: 1 });
+    assertEqual((await chrome.storage.local.get('a')).a, 1);
+  });
+  runTests();
+</script>

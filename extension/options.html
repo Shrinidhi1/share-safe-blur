@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Share-Safe Blur settings</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body class="options" data-state="off">
+    <main>
+      <header class="masthead">
+        <span class="lamp" id="lamp">On air</span>
+        <h1>Share-Safe Blur</h1>
+      </header>
+      <p class="lede">
+        While you share your screen, an AI model reads each tab and these things blur. Each example below shows how
+        it looks when its switch is on. Text the model hasn’t checked yet stays blurred until it has.
+      </p>
+
+      <section aria-labelledby="h-what">
+        <h2 id="h-what">What to blur</h2>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Email addresses</span>
+            <span class="example">jane.doe@example.com</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="categories.emails" />
+        </label>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Passwords, tokens and API keys</span>
+            <span class="row-sub">Passwords, API keys, tokens and private keys, wherever the AI model spots them</span>
+            <span class="example">tok_f316c6e710603c40</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="categories.secrets" />
+        </label>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Card and account numbers</span>
+            <span class="row-sub">Card, bank account and IBAN numbers</span>
+            <span class="example">4111 1111 1111 1111</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="categories.accounts" />
+        </label>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">ID numbers</span>
+            <span class="row-sub">Aadhaar, PAN, UPI IDs, IFSC codes, US social security and UK National Insurance numbers</span>
+            <span class="example">ABCPE1234F</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="categories.ids" />
+        </label>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Names and addresses</span>
+            <span class="row-sub">People’s names and street addresses, with or without a label</span>
+            <span class="example">Name: Priya Sharma</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="categories.personal" />
+        </label>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Phone numbers</span>
+            <span class="row-sub">Any phone number the AI model recognises</span>
+            <span class="example">+1 415 555 0132</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="categories.phones" />
+        </label>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Internal hostnames and codenames</span>
+            <span class="row-sub">Company hosts and project codenames</span>
+            <span class="example">grafana.internal</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="categories.internal" />
+        </label>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">IP addresses</span>
+            <span class="row-sub">Off by default. Turn on if you share dashboards or logs</span>
+            <span class="example">185.186.136.162</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="categories.ips" />
+        </label>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Form fields</span>
+            <span class="row-sub">Password, email, card, name, address and phone fields, by what the field is for</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="blurFields" />
+        </label>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Pop-up alerts in pages</span>
+            <span class="row-sub">In-page toasts and alert boxes, where new-message previews usually appear</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="blurAlerts" />
+        </label>
+      </section>
+
+      <section aria-labelledby="h-words">
+        <h2 id="h-words">Your own words</h2>
+        <p class="section-note">
+          One per line. Customer names, project code names, anything you never want on screen. They are given to the
+          AI model, which reports them wherever they appear.
+        </p>
+        <textarea id="terms" spellcheck="false" placeholder="Project Falcon&#10;Contoso&#10;Q3 layoffs"></textarea>
+      </section>
+
+      <section aria-labelledby="h-while">
+        <h2 id="h-while">While you share</h2>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Blur when I share my screen</span>
+            <span class="row-sub">Works when the share starts in a Chrome tab, such as Meet, Teams or Zoom on the web</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="autoDetect" />
+        </label>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Also blur the tab that is sharing</span>
+            <span class="row-sub">Leave off so the meeting tab itself stays readable</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="blurSharingTab" />
+        </label>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Hide sensitive text in tab titles</span>
+            <span class="row-sub">For example, the email address in an inbox title</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="maskTitles" />
+        </label>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Show only the site name in tab titles</span>
+            <span class="row-sub">Hides every title, such as unread counts and chat names</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="neutralTitles" />
+        </label>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Hide what notifications say</span>
+            <span class="row-sub">Web notifications still appear, with their text replaced</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="maskNotifications" />
+        </label>
+      </section>
+
+      <section aria-labelledby="h-meeting">
+        <h2 id="h-meeting">Meetings</h2>
+        <label class="row">
+          <span class="row-text">
+            <span class="row-title">Blur while a meeting is open</span>
+            <span class="row-sub">Every other tab blurs while one of these pages is open, even before you share</span>
+          </span>
+          <input type="checkbox" class="switch" data-key="meetingMode" />
+        </label>
+        <p class="section-note">
+          Meeting pages, one per line. A site, or a site and path such as <code>zoom.us/wc</code>. Google Meet counts
+          only on meeting pages, not its home page.
+        </p>
+        <textarea id="meeting-sites" spellcheck="false" placeholder="meet.google.com&#10;zoom.us/wc"></textarea>
+      </section>
+
+      <section aria-labelledby="h-schedule">
+        <h2 id="h-schedule">Schedule</h2>
+        <p class="section-note">
+          Blur every tab at these times, for example during your regular calls. A window that ends before it starts
+          runs past midnight.
+        </p>
+        <div id="schedule"></div>
+        <div class="inline-actions">
+          <button class="link" id="add-window" type="button">Add a time window</button>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-always">
+        <h2 id="h-always">Always-blurred sites</h2>
+        <p class="section-note">
+          These sites stay blurred all the time, sharing or not. One per line; subdomains count too. Alt+click a
+          blurred item to see it for 10 seconds.
+        </p>
+        <textarea id="always-sites" spellcheck="false" placeholder="mybank.com&#10;console.aws.amazon.com"></textarea>
+      </section>
+
+      <section aria-labelledby="h-rules">
+        <h2 id="h-rules">Built-in site rules</h2>
+        <p class="section-note">
+          Whole parts of these sites blur while blur is on. Sites change their pages over time, so if something
+          stays readable, pick it with the area picker instead.
+        </p>
+        <div id="site-rules"></div>
+      </section>
+
+      <section aria-labelledby="h-picks">
+        <h2 id="h-picks">Picked areas</h2>
+        <p class="section-note">Parts of pages you chose to blur with the Pick an area button.</p>
+        <div id="picks"></div>
+      </section>
+
+      <section aria-labelledby="h-ai">
+        <h2 id="h-ai">AI model</h2>
+        <p class="section-note">
+          While blur is on, each tab's visible text (passwords and keys included) goes to the model picked here, which
+          decides what to blur. API keys are read from <code>extension/.env</code>. Without a key, AI detection is off.
+        </p>
+        <label class="ai-field">Model that checks pages
+          <select id="ai-provider"><option value="claude">Claude</option><option value="gemini">Gemini</option></select>
+        </label>
+        <div class="ai-model">
+          <h3>Claude</h3>
+          <p class="row-sub" id="ai-claude-status">Checking for an API key…</p>
+          <label class="ai-field">Model <input id="ai-claude-model" type="text" spellcheck="false" /></label>
+          <label class="ai-field">$ per million input tokens <input id="ai-claude-in" type="number" min="0" step="0.01" /></label>
+          <label class="ai-field">$ per million output tokens <input id="ai-claude-out" type="number" min="0" step="0.01" /></label>
+        </div>
+        <div class="ai-model">
+          <h3>Gemini</h3>
+          <p class="row-sub" id="ai-gemini-status">Checking for an API key…</p>
+          <label class="ai-field">Model <input id="ai-gemini-model" type="text" spellcheck="false" /></label>
+          <label class="ai-field">$ per million input tokens <input id="ai-gemini-in" type="number" min="0" step="0.01" /></label>
+          <label class="ai-field">$ per million output tokens <input id="ai-gemini-out" type="number" min="0" step="0.01" /></label>
+        </div>
+        <p class="section-note" id="ai-prices-date">
+          Default prices as of 2026-12-19. Gemini 3.8 Flash rises to $1.50 / $7.50 on 2027-01-01, applied by itself unless you change the price. Gemini’s output
+          price includes thinking tokens.
+        </p>
+        <div class="inline-actions">
+          <a class="link" id="ai-bench" href="bench.html" target="_blank">Open the AI benchmark</a>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-desktop">
+        <h2 id="h-desktop">Sharing from a desktop app</h2>
+        <p class="section-note">
+          The extension can’t see a share that starts in the Zoom or Teams desktop app. Use a schedule or
+          always-blurred sites above, or press your shortcut, <kbd id="shortcut">Ctrl+Shift+Y</kbd>, before you share
+          and again when you finish.
+        </p>
+        <div class="inline-actions">
+          <button class="link" id="change-shortcut" type="button">Change the shortcut</button>
+        </div>
+      </section>
+    </main>
+
+    <div class="saved" id="saved" role="status" aria-live="polite">Saved</div>
+
+    <script src="settings.js"></script>
+    <script src="state.js"></script>
+    <script src="siteRules.js"></script>
+    <script src="options.js"></script>
+  </body>
+</html>

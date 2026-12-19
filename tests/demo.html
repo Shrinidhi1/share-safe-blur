@@ -1,0 +1,110 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>demo page tests</title>
+<script src="harness.js"></script>
+<body>
+  <script>
+    // Loads ../test.html in a frame with the content scripts injected at the top of <head>,
+    // the way Chrome injects them at document_start, with blur forced on.
+    const read = (path) => {
+      const x = new XMLHttpRequest();
+      x.open('GET', path, false);
+      x.send();
+      return x.responseText;
+    };
+    const base = new URL('../', location.href).href;
+    const inject =
+      `<base href="${base}">` +
+      '<link rel="stylesheet" href="extension/content.css">' +
+      '<script src="tests/chrome-stub.js"><\/script>' +
+      "<script>__stub.helloState = { active: true, blurPage: true, mask: false, reason: 'manual' };<\/script>" +
+      ['hook', 'patterns', 'state', 'siteRules', 'content'].map((f) => `<script src="extension/${f}.js"><\/script>`).join('');
+
+    let doc, win;
+    const blurred = () => {
+      const h = win.CSS.highlights.get('share-safe-blur');
+      return h ? [...h].map((r) => r.toString()) : [];
+    };
+
+    test('demo page loads with the content script', async () => {
+      const html = read('../test.html').replace(/<head>/i, '<head>' + inject);
+      const frame = document.createElement('iframe');
+      frame.style.cssText = 'width:1300px;height:900px';
+      document.body.append(frame);
+      await new Promise((resolve) => {
+        frame.onload = resolve;
+        frame.srcdoc = html;
+      });
+      await tick(500);
+      doc = frame.contentDocument;
+      win = frame.contentWindow;
+      assert(win.__shareSafeBlur, 'content script running');
+      assert(doc.querySelector('meta[name="share-safe-blur-demo"]'), 'demo meta present');
+    });
+    test('mail rows and message blur as areas (Gmail rules)', () => {
+      const rows = [...doc.querySelectorAll('tr.zA')];
+      assert(rows.length >= 5, 'rows exist');
+      assert(rows.every((r) => r.hasAttribute('data-ssb-area')), 'every row blurred');
+      assert(doc.querySelector('div.a3s').hasAttribute('data-ssb-area'), 'open message body');
+    });
+    test('chat sidebar and messages blur as areas (Slack rules)', () => {
+      assert(doc.querySelector('.p-channel_sidebar__list').hasAttribute('data-ssb-area'), 'sidebar');
+      assert(doc.querySelector('.c-virtual_list__scroll_container[role="list"]').hasAttribute('data-ssb-area'));
+    });
+    test('code settings blur as an area (GitHub rule)', () => {
+      assert(doc.querySelector('[data-app="code"] main').hasAttribute('data-ssb-area'));
+    });
+    test('cloud console account menu blurs (AWS rule)', () => {
+      assert(doc.querySelector('[data-testid="awsc-nav-account-menu-button"]').hasAttribute('data-ssb-area'));
+    });
+    test('bank, cloud and chat values are detected', () => {
+      const t = blurred();
+      for (const v of [
+        '2345 6789 0124',
+        'ABCPE1234F',
+        'priya.sharma@okhdfcbank',
+        'HDFC0001234',
+        '4111 1111 1111 1111',
+        'AKIAIOSFODNN7EXAMPLE',
+        'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+        'S3cretPass',
+        '+91 98765 43210',
+        'Arjun Iyer',
+        '\u20b91,24,560.00',
+      ]) {
+        assert(t.includes(v), `${v} not blurred; got ${JSON.stringify(t.slice(0, 40))}`);
+      }
+    });
+    test('closed-shadow chat composer is detected', () => {
+      assert(blurred().includes('draft.reply@example.com'), JSON.stringify(blurred()));
+    });
+    test('ordinary values stay readable', () => {
+      const t = blurred().join(' | ');
+      for (const v of ['A-20931', '14:30', '95,000.00', '18 Dec 2026', '10.0.0.12', 'report.pdf']) {
+        assert(!t.includes(v), `${v} was blurred: ${t}`);
+      }
+    });
+    test('checkout fields blur', () => {
+      const f = (sel) => win.getComputedStyle(doc.querySelector(sel)).filter;
+      assert(f('[autocomplete="cc-number"]').includes('blur'), 'card field');
+      assert(f('[autocomplete="name"]').includes('blur'), 'name field');
+      assert(f('[autocomplete="street-address"]').includes('blur'), 'address field');
+    });
+    test('new email button adds a blurred row', async () => {
+      doc.getElementById('add-email').click();
+      await tick(50);
+      const first = doc.querySelector('tr.zA');
+      assert(first.textContent.includes('just now'), 'new row first');
+      assert(first.hasAttribute('data-ssb-area'), 'new row blurred');
+    });
+    test('late component is detected', async () => {
+      doc.getElementById('component').click();
+      await tick(600);
+      assert(blurred().includes('late.person@example.com'), JSON.stringify(blurred()));
+    });
+    test('blur status pill follows the extension', () => {
+      assert(/on/i.test(doc.getElementById('blur-state').textContent), doc.getElementById('blur-state').textContent);
+    });
+    runTests();
+  </script>
+</body>

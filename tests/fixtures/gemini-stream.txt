@@ -1,0 +1,55 @@
+: UNCONFIRMED: written from Google's Interactions API docs (2026-12-19), not recorded. Replace with a recorded stream once a key exists.
+
+event: interaction.created
+data: {"event_type":"interaction.created","interaction":{"id":"int_01","model":"gemini-3.8-flash","status":"in_progress"}}
+
+event: step.start
+data: {"event_type":"step.start","index":0,"step":{"type":"thought"}}
+
+event: step.delta
+data: {"event_type":"step.delta","index":0,"delta":{"type":"thought_summary","text":""}}
+
+event: step.stop
+data: {"event_type":"step.stop","index":0}
+
+event: step.start
+data: {"event_type":"step.start","index":1,"step":{"type":"model_output"}}
+
+event: step.delta
+data: {"event_type":"step.delta","index":1,"delta":{"type":"text","text":"{\"items\":[{\"text\""}}
+
+event: step.delta
+data: {"event_type":"step.delta","index":1,"delta":{"type":"text","text":":\"Arjun Iyer\",\"ca"}}
+
+event: step.delta
+data: {"event_type":"step.delta","index":1,"delta":{"type":"text","text":"tegory\":\"name\",\"r"}}
+
+event: step.delta
+data: {"event_type":"step.delta","index":1,"delta":{"type":"text","text":"eason\":\"person's "}}
+
+event: step.delta
+data: {"event_type":"step.delta","index":1,"delta":{"type":"text","text":"full name\"},{\"tex"}}
+
+event: step.delta
+data: {"event_type":"step.delta","index":1,"delta":{"type":"text","text":"t\":\"Project Falco"}}
+
+event: step.delta
+data: {"event_type":"step.delta","index":1,"delta":{"type":"text","text":"n\",\"category\":\"in"}}
+
+event: step.delta
+data: {"event_type":"step.delta","index":1,"delta":{"type":"text","text":"ternal\",\"reason\":"}}
+
+event: step.delta
+data: {"event_type":"step.delta","index":1,"delta":{"type":"text","text":"\"internal codenam"}}
+
+event: step.delta
+data: {"event_type":"step.delta","index":1,"delta":{"type":"text","text":"e\"}]}"}}
+
+event: step.stop
+data: {"event_type":"step.stop","index":1}
+
+event: interaction.completed
+data: {"event_type":"interaction.completed","interaction":{"id":"int_01","status":"completed","usage":{"total_input_tokens":820,"total_output_tokens":60,"total_thought_tokens":40,"total_cached_tokens":0,"total_tokens":920}}}
+
+event: done
+data: [DONE]

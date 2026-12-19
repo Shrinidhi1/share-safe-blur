@@ -1,0 +1,4 @@
+.superpowers/
+*.mp4
+.env
+extension/.env

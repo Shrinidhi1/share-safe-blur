@@ -1,0 +1,95 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>AI schema tests</title>
+<script src="harness.js"></script>
+<script src="../extension/aiSchema.js"></script>
+<script>
+  const A = globalThis.ShareSafeAISchema;
+  const PAGE = 'Mail from Arjun Iyer about Project Falcon at 12 MG Road. [hidden]';
+  const item = (text, category = 'name', reason = 'person') => ({ text, category, reason });
+  const reply = (items, extra = {}) => JSON.stringify(Object.assign({ items }, extra));
+  const FENCE = '`'.repeat(3);
+
+  test('validate accepts a good reply', () => {
+    const r = A.validate(reply([item('Arjun Iyer')]), PAGE);
+    assert(r.ok, r.error);
+    assertEqual(r.items, [item('Arjun Iyer')]);
+  });
+  test('validate strips a code fence', () => {
+    const r = A.validate(`${FENCE}json\n${reply([item('Arjun Iyer')])}\n${FENCE}`, PAGE);
+    assert(r.ok, r.error);
+  });
+  test('validate accepts no findings', () => {
+    const r = A.validate('{"items":[]}', PAGE);
+    assert(r.ok, r.error);
+    assertEqual(r.items, []);
+  });
+
+  const many = Array.from({ length: 51 }, (_, i) => item('Arjun Iyer'.slice(0, 2 + (i % 8)) + '', 'name', 'r' + i));
+  const BAD = [
+    ['text before the JSON', 'Sure! {"items":[]}', 'only the JSON object'],
+    ['invalid JSON', '{"items":[}', 'not valid JSON'],
+    ['missing items', '{"found":[]}', '"items"'],
+    ['items not an array', '{"items":{}}', '"items"'],
+    ['extra top-level key', reply([], { note: 'x' }), 'unexpected key'],
+    ['51 items', reply(many), 'at most 50'],
+    ['text not in page', reply([item('Priya')]), 'does not appear'],
+    ['text is [hidden]', reply([item('[hidden]')]), '[hidden]'],
+    ['text too short', reply([item('A')]), 'text'],
+    ['bad category', reply([item('Arjun Iyer', 'person')]), 'category'],
+    ['empty reason', reply([item('Arjun Iyer', 'name', '')]), 'reason'],
+    ['item extra key', reply([Object.assign(item('Arjun Iyer'), { score: 1 })]), 'unexpected key'],
+    ['duplicate text', reply([item('Arjun Iyer'), item('arjun iyer')]), 'duplicate'],
+  ];
+  for (const [name, raw, fragment] of BAD) {
+    test(`validate rejects ${name}`, () => {
+      const r = A.validate(raw, PAGE);
+      assert(!r.ok, 'should fail');
+      assert(r.error.includes(fragment), `error "${r.error}" lacks "${fragment}"`);
+    });
+  }
+  test('item errors name the item', () => {
+    const r = A.validate(reply([item('Arjun Iyer'), item('Project Falcon', 'nope')]), PAGE);
+    assert(r.error.includes('item 2'), r.error);
+  });
+  test('checkItem returns null for a good item', () => {
+    assertEqual(A.checkItem(item('Project Falcon', 'internal', 'codename'), PAGE), null);
+  });
+
+  function feed(stream, parts) {
+    const out = [];
+    for (const p of parts) out.push(...stream.push(p));
+    return out;
+  }
+  test('ItemStream emits items as they complete', () => {
+    const s = new A.ItemStream();
+    assertEqual(s.push('{"items":[{"text":"Arjun'), []);
+    const first = s.push(' Iyer","category":"name","reason":"x"},{"te');
+    assertEqual(first, [{ text: 'Arjun Iyer', category: 'name', reason: 'x' }]);
+    const second = s.push('xt":"Project Falcon","category":"internal","reason":"y"}]}');
+    assertEqual(second.map((o) => o.text), ['Project Falcon']);
+  });
+  test('ItemStream ignores braces and escaped quotes inside strings', () => {
+    const s = new A.ItemStream();
+    const raw = JSON.stringify({ items: [{ text: 'Arjun Iyer', category: 'name', reason: 'a {b} "c" }' }] });
+    const out = feed(s, raw.split(''));
+    assertEqual(out.length, 1);
+    assertEqual(out[0].reason, 'a {b} "c" }');
+  });
+  test('ItemStream ignores a code fence and leading prose', () => {
+    const s = new A.ItemStream();
+    const out = feed(s, [`Here: ${FENCE}json\n`, reply([item('Arjun Iyer')]), `${FENCE}`]);
+    assertEqual(out.map((o) => o.text), ['Arjun Iyer']);
+  });
+  test('ItemStream emits nothing after garbage', () => {
+    const s = new A.ItemStream();
+    assertEqual(feed(s, ['{"items":[{"text":', '<html>', '}}}]]']), []);
+  });
+  test('ItemStream skips nested objects inside an item', () => {
+    const s = new A.ItemStream();
+    const out = feed(s, ['{"items":[{"text":"Arjun Iyer","meta":{"a":1},"category":"name","reason":"x"}]}']);
+    assertEqual(out.length, 1);
+    assertEqual(out[0].meta, { a: 1 });
+  });
+  runTests();
+</script>

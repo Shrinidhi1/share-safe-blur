@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>site rules tests</title>
+<script src="harness.js"></script>
+<script src="../extension/state.js"></script>
+<script src="../extension/siteRules.js"></script>
+<script>
+  const R = globalThis.ShareSafeSiteRules;
+  const parts = (sel) => (sel ? sel.split(/\s*,\s*/) : []);
+
+  test('gmail rules apply', () => {
+    const sel = parts(R.rulesFor('https://mail.google.com/mail/u/0/#inbox', {}));
+    assert(sel.includes('tr.zA'), 'list');
+    assert(sel.includes('div.a3s'), 'message');
+  });
+  test('disabled rule is dropped', () => {
+    const sel = parts(R.rulesFor('https://mail.google.com/mail/u/0/#inbox', { 'gmail-list': false }));
+    assert(!sel.includes('tr.zA'), 'list dropped');
+    assert(sel.includes('div.a3s'), 'message kept');
+  });
+  test('github settings path only', () => {
+    assert(parts(R.rulesFor('https://github.com/me/repo/settings/secrets/actions', {})).includes('main'));
+    assert(parts(R.rulesFor('https://github.com/settings/keys', {})).includes('main'));
+    assertEqual(R.rulesFor('https://github.com/me/repo', {}), '');
+  });
+  test('aws subdomain', () => {
+    assert(parts(R.rulesFor('https://us-east-1.console.aws.amazon.com/x', {})).includes('#nav-usernameMenu'));
+  });
+  test('unknown site', () => {
+    assertEqual(R.rulesFor('https://example.com', {}), '');
+    assertEqual(R.rulesFor('not a url', {}), '');
+  });
+  test('every selector parses', () => {
+    for (const rule of R.RULES)
+      for (const sel of rule.selectors) {
+        try {
+          document.createDocumentFragment().querySelector(sel);
+        } catch (e) {
+          throw new Error(`${rule.id}: ${sel}`);
+        }
+      }
+  });
+  test('rule ids are unique and complete', () => {
+    const ids = R.RULES.map((r) => r.id);
+    assertEqual(new Set(ids).size, ids.length);
+    for (const r of R.RULES) assert(r.site && r.label && r.note && r.hosts.length && r.selectors.length, r.id);
+  });
+  test('allRules lists every rule', () => {
+    const sel = parts(R.allRules({}));
+    for (const s of ['tr.zA', '#pane-side', 'main', '.p-channel_sidebar__list']) assert(sel.includes(s), s);
+  });
+  test('allRules respects disabled', () => {
+    const sel = parts(R.allRules({ 'gmail-list': false }));
+    assert(!sel.includes('tr.zA'), 'gmail list dropped');
+    assert(sel.includes('div.a3s'), 'others kept');
+  });
+  runTests();
+</script>
