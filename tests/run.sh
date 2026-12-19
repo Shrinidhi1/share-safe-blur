@@ -11,7 +11,7 @@ for page in "$@"; do
   url="file:///$(cygpath -m "$abs" 2>/dev/null || echo "$abs")"
   url="${url// /%20}"
   out="$(timeout 120 "$CHROME" --headless=new --disable-gpu --no-first-run --user-data-dir="$(cygpath -m "$PROFILE" 2>/dev/null || echo "$PROFILE")" \
-    --allow-file-access-from-files --virtual-time-budget=30000 --dump-dom "$url" 2>/dev/null)"
+    --allow-file-access-from-files --virtual-time-budget=180000 --dump-dom "$url" 2>/dev/null)"
   lines="$(printf '%s' "$out" | sed 's/<[^>]*>/\n/g' | grep -E '^(FAIL|RESULT):')"
   echo "== $(basename "$page")"
   if [ -z "$lines" ]; then echo "RESULT: MISSING (page did not finish)"; status=1; continue; fi

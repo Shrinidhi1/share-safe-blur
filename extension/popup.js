@@ -211,7 +211,11 @@ async function renderAiAuto() {
   try {
     page = await chrome.tabs.sendMessage(activeTab.id, { type: 'ai-state' }, { frameId: 0 });
   } catch (_) {}
-  const t = aiStatus.tab;
+  let t = null;
+  try {
+    const st = await chrome.runtime.sendMessage({ type: 'ai-status', tabId: activeTab.id });
+    t = (st && st.tab) || null;
+  } catch (_) {}
   const parts = [];
   if (page && page.blurOn) {
     parts.push(page.waiting ? `Checking ${page.waiting} part${page.waiting === 1 ? '' : 's'} of the page…` : 'Page checked.');

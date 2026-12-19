@@ -40,7 +40,7 @@
         sessions: [], tab: { active: false, blurPage: true, mask: false, reason: 'always' }, revealUntil: 0,
       };
     if (msg.type === 'ai-status')
-      return { claude: { simulated: true, model: 'claude-haiku-5-5' }, gemini: { simulated: true, model: 'gemini-3.8-flash' } };
+      return { provider: 'claude', claude: { ready: false, model: 'claude-haiku-5-5' }, gemini: { ready: true, model: 'gemini-3.8-flash' }, tab: { model: 'claude-haiku-5-5', scans: 3, findings: 4, cost: 0.0002, error: '' } };
     return { ok: true };
   };
   const read = (path) => {
@@ -104,8 +104,18 @@
       const opts = [...byId('ai-provider').options];
       assertEqual(opts.map((o) => o.value), ['claude', 'gemini']);
       assertEqual(opts.map((o) => o.textContent), ['Claude · claude-haiku-5-5', 'Gemini · gemini-3.8-flash']);
-      assertEqual(byId('ai-privacy').textContent, '');
-      assertEqual(byId('ai-privacy').hidden, true);
+      assert(byId('ai-privacy').textContent.startsWith('No API key in extension/.env — AI detection is off'), byId('ai-privacy').textContent);
+    });
+    test('the privacy note says raw text goes to the provider when it has a key', () => {
+      byId('ai-provider').value = 'gemini';
+      byId('ai-provider').dispatchEvent(new Event('change'));
+      assert(byId('ai-privacy').textContent.includes('Google’s model reads this page’s visible text (passwords and keys included)'), byId('ai-privacy').textContent);
+      byId('ai-provider').value = 'claude';
+      byId('ai-provider').dispatchEvent(new Event('change'));
+    });
+    test('the popup shows this tab’s automatic scans', async () => {
+      await tick(20);
+      assert(byId('ai-auto').textContent.includes('3 scans with claude-haiku-5-5, $0.00020'), byId('ai-auto').textContent);
     });
     test('the popup never says simulated', () => {
       assert(!/simulat/i.test(document.body.innerText), document.body.innerText);
@@ -119,7 +129,7 @@
     });
     test('streamed events render as they arrive', () => {
       const port = ports[0];
-      port.emit({ type: 'start', provider: 'claude', model: 'claude-haiku-5-5', simulated: true, attempt: 1 });
+      port.emit({ type: 'start', provider: 'claude', model: 'claude-haiku-5-5', attempt: 1 });
       port.emit({ type: 'delta', text: '{"items":[{"text":"Arjun' });
       port.emit({ type: 'item', item: { text: 'Arjun Iyer', category: 'name', reason: "a person's name" } });
       assert(byId('ai-live').textContent.includes('{"items":[{"text":"Arjun'), byId('ai-live').textContent);
@@ -145,17 +155,12 @@
     test('a cut page is reported in the result', () => {
       byId('ai-scan').click();
       const port = ports[ports.length - 1];
-      port.emit({ type: 'start', provider: 'claude', model: 'claude-haiku-5-5', simulated: true, attempt: 1, truncated: true });
+      port.emit({ type: 'start', provider: 'claude', model: 'claude-haiku-5-5', attempt: 1, truncated: true });
       port.emit({ type: 'done', items: [], metrics: { attempts: 1, totalMs: 500, cost: 0 } });
       assert(byId('ai-note').textContent.includes('first 20,000 characters'), byId('ai-note').textContent);
     });
-    test('Clear AI blur asks the tab', async () => {
-      byId('ai-clear').click();
-      await tick(20);
-      assert(
-        tabMessages.some(([id, m, o]) => id === 7 && m.type === 'ai-clear' && o && o.frameId === 0),
-        JSON.stringify(tabMessages)
-      );
+    test('there is no Clear AI blur button', () => {
+      assertEqual(byId('ai-clear'), null);
     });
     runTests();
   </script>

@@ -54,6 +54,7 @@
   }
 
   async function run() {
+    if (!ready.length) return;
     $('run').disabled = true;
     $('copy').disabled = true;
     $('download').disabled = true;

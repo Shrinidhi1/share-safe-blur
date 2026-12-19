@@ -13,12 +13,20 @@
       return x.responseText;
     };
     const base = new URL('../', location.href).href;
+    // A stand-in for the AI model: it "finds" these demo values when they appear in the text it is sent.
+    const FIND = ['2345 6789 0124', 'ABCPE1234F', 'arjun.iyer@okhdfcbank', 'HDFC0001234', '4111 1111 1111 1111',
+      'AKIAIOSFODNN7EXAMPLE', 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', 'S3cretPass', '+91 98765 43210', 'Arjun Iyer',
+      '\u20b91,24,560.00', 'draft.reply@example.com', 'late.person@example.com'];
+    const fakeModel =
+      'const FIND = ' + JSON.stringify(FIND) + ';' +
+      "__stub.respond = (m) => m.type === 'hello' ? { state: __stub.helloState } : m.type !== 'ai-detect' ? null :" +
+      " { ok: true, items: FIND.filter((f) => m.text.includes(f)).map((text) => ({ text, category: 'other', reason: 'r' })) };";
     const inject =
       `<base href="${base}">` +
       '<link rel="stylesheet" href="extension/content.css">' +
       '<script src="tests/chrome-stub.js"><\/script>' +
-      "<script>__stub.helloState = { active: true, blurPage: true, mask: false, reason: 'manual' };<\/script>" +
-      ['hook', 'patterns', 'state', 'siteRules', 'content'].map((f) => `<script src="extension/${f}.js"><\/script>`).join('');
+      "<script>__stub.helloState = { active: true, blurPage: true, mask: false, reason: 'manual' };" + fakeModel + '<\/script>' +
+      ['hook', 'settings', 'state', 'siteRules', 'content'].map((f) => `<script src="extension/${f}.js"><\/script>`).join('');
 
     let doc, win;
     const blurred = () => {
@@ -35,7 +43,7 @@
         frame.onload = resolve;
         frame.srcdoc = html;
       });
-      await tick(500);
+      await tick(5000); // the first scan's reply
       doc = frame.contentDocument;
       win = frame.contentWindow;
       assert(win.__shareSafeBlur, 'content script running');
@@ -57,12 +65,12 @@
     test('cloud console account menu blurs (AWS rule)', () => {
       assert(doc.querySelector('[data-testid="awsc-nav-account-menu-button"]').hasAttribute('data-ssb-area'));
     });
-    test('bank, cloud and chat values are detected', () => {
+    test('bank, cloud and chat values the model reports are blurred', () => {
       const t = blurred();
       for (const v of [
         '2345 6789 0124',
         'ABCPE1234F',
-        'priya.sharma@okhdfcbank',
+        'arjun.iyer@okhdfcbank',
         'HDFC0001234',
         '4111 1111 1111 1111',
         'AKIAIOSFODNN7EXAMPLE',
@@ -77,6 +85,10 @@
     });
     test('closed-shadow chat composer is detected', () => {
       assert(blurred().includes('draft.reply@example.com'), JSON.stringify(blurred()));
+    });
+    test('nothing is left waiting once the model has answered', () => {
+      const h = win.CSS.highlights.get('share-safe-blur-wait');
+      assertEqual(h ? h.size : 0, 0);
     });
     test('ordinary values stay readable', () => {
       const t = blurred().join(' | ');
@@ -99,7 +111,7 @@
     });
     test('late component is detected', async () => {
       doc.getElementById('component').click();
-      await tick(600);
+      await tick(5000);
       assert(blurred().includes('late.person@example.com'), JSON.stringify(blurred()));
     });
     test('blur status pill follows the extension', () => {

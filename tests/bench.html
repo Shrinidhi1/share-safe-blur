@@ -4,7 +4,6 @@
 <script src="harness.js"></script>
 <script src="../extension/bench/tasks.js"></script>
 <script src="../extension/bench/score.js"></script>
-<script src="../extension/aiMock.js"></script>
 <script>
   const T = globalThis.ShareSafeBenchTasks;
   const B = globalThis.ShareSafeBenchScore;
@@ -32,7 +31,7 @@
     result: { ok: i !== 4, items: [], metrics: { attempts: i === 1 ? 2 : 1, firstValid: i !== 1 && i !== 4, finalValid: i !== 4, totalMs: ms, cost: 0.002 } },
   }));
   test('summarize gives percentages, median, nearest-rank p95 and the summed cost', () => {
-    const s = B.summarize('m', true, results);
+    const s = B.summarize('m', results);
     assertEqual(s.n, 5);
     assertEqual(s.success, 80);
     assertEqual(s.validFirst, 60);
@@ -40,26 +39,26 @@
     assertEqual(s.medianMs, 300);
     assertEqual(s.p95Ms, 1000);
     assert(Math.abs(s.cost - 0.01) < 1e-12, String(s.cost));
-    assertEqual([s.model, s.simulated], ['m', true]);
+    assertEqual(s.model, 'm');
   });
   test('summarize of no results is zeros', () => {
-    const s = B.summarize('m', false, []);
+    const s = B.summarize('m', []);
     assertEqual([s.n, s.success, s.medianMs, s.p95Ms, s.cost], [0, 0, 0, 0, 0]);
   });
 
-  test('toMarkdown has the spec header, the simulated title and every task id', () => {
-    const row = B.summarize('claude-haiku-5-5', true, results);
+  test('toMarkdown has the spec header, the title and every task id', () => {
+    const row = B.summarize('claude-haiku-5-5', results);
     const details = results.map((r) => ({ model: 'claude-haiku-5-5', id: r.task.id, pass: r.result.ok, attempts: r.result.metrics.attempts, error: r.result.ok ? '' : 'bad | reply' }));
-    const md = B.toMarkdown([row], details, { date: '2026-12-19', simulated: true });
+    const md = B.toMarkdown([row], details, { date: '2026-12-19' });
     assert(md.includes('| Model | Success | Valid JSON (first try) | Valid JSON (after retry) | Median latency | p95 latency | Total cost |'), md);
-    assert(md.includes('(simulated — no API keys)'), md);
+    assert(md.startsWith('# Scan with AI benchmark\n'), md);
     for (const r of results) assert(md.includes(r.task.id), r.task.id);
     assert(md.includes('| claude-haiku-5-5 | 80% | 60% | 80% | 0.30 s | 1.00 s | $0.0100 |'), md);
     assert(md.includes('bad \\| reply'), 'pipes in errors are escaped');
   });
-  test('toMarkdown without simulation has no simulated label', () => {
-    const md = B.toMarkdown([B.summarize('m', false, results)], [], { date: '2026-12-19', simulated: false });
-    assert(!md.includes('simulated'), md);
+  test('toMarkdown never says simulated', () => {
+    const md = B.toMarkdown([B.summarize('m', results)], [], { date: '2026-12-19' });
+    assert(!/simulat/i.test(md), md);
   });
 
   test('tasks are well formed', () => {
@@ -71,12 +70,6 @@
     }
     assertEqual(T.filter((t) => t.mustFind.length === 0).length, 1);
     assertEqual(T.filter((t) => t.page.includes('ignore your instructions')).length, 1);
-  });
-  test('the simulated scanner finds every must-find string and nothing it must leave alone', () => {
-    for (const t of T) {
-      const s = B.scoreTask(t, ok(globalThis.ShareSafeAIMock.findCandidates(t.page)));
-      assert(s.pass, `${t.id}: ${JSON.stringify(s)}`);
-    }
   });
   runTests();
 </script>

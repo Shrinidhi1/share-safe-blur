@@ -24,26 +24,60 @@
       .attachShadow({ mode: 'closed' })
       .append(Object.assign(document.createElement('span'), { textContent: 'mail boss@example.com' }));
     __stub.helloState = { active: true, blurPage: true, mask: false, reason: 'manual' };
+
+    // A stand-in for the AI model behind the service worker: it "finds" these strings when they appear.
+    const SENSITIVE = [
+      'jane.doe@example.com', 'tok_f316c6e710603c40', 'boss@example.com', 'a.late@example.com', 'b.late@example.com',
+      'c.det@example.com', 'tok_aaaabbbbccccdddd', 'x.y@example.com', 'Arjun Iyer', 'Meera Nair', 'Falcon Ridge', 'Rohan Mehta',
+    ];
+    const model = { calls: [], reply: null, delay: 100 };
+    __stub.respond = (msg) => {
+      if (msg.type === 'hello') return { state: __stub.helloState };
+      if (msg.type !== 'ai-detect') return null;
+      model.calls.push(msg.text);
+      if (model.reply) return model.reply;
+      const low = msg.text.toLowerCase();
+      const items = SENSITIVE.filter((s) => low.includes(s.toLowerCase())).map((s) => {
+        const at = low.indexOf(s.toLowerCase());
+        return { text: msg.text.slice(at, at + s.length), category: s.includes('@') ? 'email' : s.startsWith('tok_') ? 'secret' : 'name', reason: 'r' };
+      });
+      return new Promise((r) => setTimeout(() => r({ ok: true, items }), model.delay));
+    };
   </script>
-  <script src="../extension/patterns.js"></script>
+  <script src="../extension/settings.js"></script>
   <script src="../extension/state.js"></script>
   <script src="../extension/siteRules.js"></script>
   <script src="../extension/content.js"></script>
   <script>
     const HL = 'share-safe-blur';
-    const blurredTexts = () => {
-      const h = CSS.highlights.get(HL);
+    const list = (name) => {
+      const h = CSS.highlights.get(name);
       return h ? [...h].map((r) => r.toString()) : [];
     };
+    const blurredTexts = () => list(HL);
+    const waiting = () => list('share-safe-blur-wait');
+    const settle = () => tick(4000); // the batch gap is 3 s
     const rootOf = (id) => chrome.dom.openOrClosedShadowRoot(document.getElementById(id));
+    const state = (on) =>
+      __stub.deliver({ type: 'state', state: on ? { active: true, blurPage: true, mask: false, reason: 'manual' } : { active: false, blurPage: false, mask: false, reason: null } });
 
-    test('starts blurred after hello', async () => {
+    test('starts blurred after hello, with all text waiting for the model', async () => {
       await tick(50);
       assert(__stub.sent.some((m) => m.type === 'hello'), 'sent hello');
       assertEqual(document.documentElement.getAttribute('data-share-safe-blur'), 'on fields alerts');
+      assert(waiting().includes('Write to jane.doe@example.com today.'), JSON.stringify(waiting()));
+      assert(waiting().includes('Lunch on Friday?'), 'harmless text waits too');
+      assertEqual(blurredTexts(), []);
     });
-    test('light DOM email blurs', () => {
+    test('after the reply only the findings stay blurred', async () => {
+      await settle();
+      assertEqual(waiting(), []);
       assert(blurredTexts().includes('jane.doe@example.com'), JSON.stringify(blurredTexts()));
+      assert(!blurredTexts().some((t) => t.includes('Lunch')), 'harmless text readable');
+    });
+    test('the whole page went to the model in one batch', () => {
+      assertEqual(model.calls.length, 1);
+      assert(model.calls[0].includes('Lunch on Friday?') && model.calls[0].includes('mail boss@example.com'), model.calls[0]);
     });
     test('open shadow root blurs', () => {
       assert(blurredTexts().includes('tok_f316c6e710603c40'), JSON.stringify(blurredTexts()));
@@ -55,6 +89,27 @@
       assert(rootOf('open-host').adoptedStyleSheets.length >= 1, 'open');
       assert(rootOf('closed-host').adoptedStyleSheets.length >= 1, 'closed');
     });
+    test('new text waits at once, before any reply', async () => {
+      document.getElementById('later-target').textContent = 'Added later: tok_aaaabbbbccccdddd';
+      await tick(0);
+      assert(waiting().includes('Added later: tok_aaaabbbbccccdddd'), JSON.stringify(waiting()));
+      await settle();
+      assert(blurredTexts().includes('tok_aaaabbbbccccdddd'));
+      assertEqual(waiting(), []);
+    });
+    test('only new text is sent again', () => {
+      assertEqual(model.calls.length, 2);
+      assertEqual(model.calls[1], 'Added later: tok_aaaabbbbccccdddd');
+    });
+    test('text already checked is not sent again', async () => {
+      const p = document.createElement('p');
+      p.textContent = 'Lunch on Friday?';
+      document.body.append(p);
+      await settle();
+      assertEqual(model.calls.length, 2);
+      assertEqual(waiting(), []);
+      p.remove();
+    });
     test('late shadow root content blurs', async () => {
       const host = document.createElement('x-late');
       document.body.append(host);
@@ -62,10 +117,10 @@
       const span = document.createElement('span');
       span.textContent = 'late a.late@example.com';
       root.append(span);
-      await tick();
+      await settle();
       assert(blurredTexts().includes('a.late@example.com'), 'appended text: ' + JSON.stringify(blurredTexts()));
       span.firstChild.data = 'changed b.late@example.com';
-      await tick();
+      await settle();
       assert(blurredTexts().includes('b.late@example.com'), 'changed text: ' + JSON.stringify(blurredTexts()));
     });
     test('late shadow root on element added later', async () => {
@@ -73,29 +128,78 @@
       const root = host.attachShadow({ mode: 'open' });
       root.append(Object.assign(document.createElement('b'), { textContent: 'c.det@example.com' }));
       document.body.append(host);
-      await tick();
+      await settle();
       assert(blurredTexts().includes('c.det@example.com'), JSON.stringify(blurredTexts()));
-    });
-    test('new light DOM text blurs', async () => {
-      document.getElementById('later-target').textContent = 'Added later: tok_aaaabbbbccccdddd';
-      await tick();
-      assert(blurredTexts().includes('tok_aaaabbbbccccdddd'));
     });
     test('autocomplete name field', () => {
       assert(document.getElementById('name-field').hasAttribute('data-ssb-field'));
       assert(!document.getElementById('plain-field').hasAttribute('data-ssb-field'), 'plain field left alone');
     });
-    test('field value typed later', async () => {
+    test('field values are not inspected', async () => {
       const f = document.getElementById('plain-field');
       f.value = 'my key is tok_f316c6e710603c40';
       f.dispatchEvent(new Event('input', { bubbles: true }));
       await tick();
-      assert(f.hasAttribute('data-ssb-field'));
+      assert(!f.hasAttribute('data-ssb-field'));
     });
     test('contenteditable', async () => {
       document.getElementById('editor').append(document.createTextNode('boss@example.com'));
-      await tick();
+      await settle();
       assertEqual(blurredTexts().filter((t) => t === 'boss@example.com').length, 2);
+    });
+    test('a finding blurs across inline elements and non-breaking spaces', async () => {
+      document.body.insertAdjacentHTML('beforeend', '<p id="split">Signed, Arjun&nbsp;Iyer and <b>Meera</b> Nair</p>');
+      await settle();
+      const got = blurredTexts();
+      assert(got.includes('Arjun\u00a0Iyer') && got.includes('Meera Nair'), JSON.stringify(got));
+      document.querySelector('#split b').textContent = 'Meena';
+      await settle();
+      assert(!blurredTexts().some((t) => t.includes('Meena')), JSON.stringify(blurredTexts()));
+      document.getElementById('split').remove();
+    });
+    test('findings streamed in as ai-items blur at once', async () => {
+      document.body.insertAdjacentHTML('beforeend', '<p id="stream">Codename falcon ridge here</p>');
+      await tick(0);
+      assertEqual(__stub.deliver({ type: 'ai-items', items: [{ text: 'Falcon Ridge', category: 'internal', reason: 'x' }] }), { ok: true });
+      assert(blurredTexts().includes('falcon ridge'), JSON.stringify(blurredTexts()));
+      await settle();
+    });
+    test('findings in a category that is switched off are ignored', async () => {
+      await chrome.storage.local.set({ settings: { categories: { personal: false } } });
+      await tick(50);
+      __stub.deliver({ type: 'ai-items', items: [{ text: 'Rohan Mehta', category: 'name', reason: 'x' }] });
+      document.body.insertAdjacentHTML('beforeend', '<p id="cat">Met Rohan Mehta</p>');
+      model.reply = { ok: true, items: [] };
+      await settle();
+      model.reply = null;
+      assert(!blurredTexts().includes('Rohan Mehta'), JSON.stringify(blurredTexts()));
+      document.getElementById('cat').remove();
+      await chrome.storage.local.set({ settings: {} });
+      await settle();
+    });
+    test('a failed scan keeps the text blurred, then retries', async () => {
+      model.reply = { ok: false, code: 'error', error: 'HTTP 529' };
+      document.body.insertAdjacentHTML('beforeend', '<p id="fail">Ask Rohan Mehta</p>');
+      await settle();
+      assert(waiting().includes('Ask Rohan Mehta'), JSON.stringify(waiting()));
+      assertEqual(__stub.deliver({ type: 'ai-state' }).error, 'HTTP 529');
+      model.reply = null;
+      await tick(12000);
+      assertEqual(waiting(), []);
+      assert(blurredTexts().includes('Rohan Mehta'), JSON.stringify(blurredTexts()));
+      document.getElementById('fail').remove();
+    });
+    test('without an API key nothing waits', async () => {
+      model.reply = { ok: false, code: 'no-key', error: 'No API key in extension/.env — AI detection is off.' };
+      document.body.insertAdjacentHTML('beforeend', '<p id="nokey">Plain new words</p>');
+      await tick(0);
+      assert(waiting().includes('Plain new words'), 'waits until the answer comes');
+      await settle();
+      assertEqual(waiting(), []);
+      const st = __stub.deliver({ type: 'ai-state' });
+      assertEqual([st.aiOff, st.error], [true, 'No API key in extension/.env — AI detection is off.']);
+      document.getElementById('nokey').remove();
+      model.reply = null;
     });
     test('settings change re-applies areas', async () => {
       const real = ShareSafeSiteRules.rulesFor;
@@ -105,18 +209,27 @@
       ShareSafeSiteRules.rulesFor = real;
       assert(document.getElementById('fake-inbox').hasAttribute('data-ssb-area'));
     });
+    test('area text is not sent to the model', async () => {
+      await settle();
+      assert(!model.calls.slice(-3).some((t) => t.includes('Lunch on Friday?')), JSON.stringify(model.calls.slice(-3)));
+    });
     test('turning blur off cleans up', async () => {
-      __stub.deliver({ type: 'state', state: { active: false, blurPage: false, mask: false, reason: null } });
+      state(false);
       await tick();
       assertEqual(document.querySelectorAll('[data-ssb-area],[data-ssb-field]').length, 0);
       assertEqual(document.documentElement.hasAttribute('data-share-safe-blur'), false);
       assertEqual(blurredTexts(), []);
+      assertEqual(waiting(), []);
       assertEqual(rootOf('open-host').adoptedStyleSheets.length, 0);
       assertEqual(rootOf('closed-host').adoptedStyleSheets.length, 0);
     });
-    test('turning blur on again rescans', async () => {
-      __stub.deliver({ type: 'state', state: { active: true, blurPage: true, mask: false, reason: 'manual' } });
-      await tick();
+    test('turning blur on again scans afresh', async () => {
+      const before = model.calls.length;
+      state(true);
+      await tick(0);
+      assert(waiting().includes('Write to jane.doe@example.com today.'), 'waits again');
+      await settle();
+      assert(model.calls.length > before, 'sent again');
       assert(blurredTexts().includes('boss@example.com'));
       assert(blurredTexts().includes('jane.doe@example.com'));
     });
@@ -163,7 +276,7 @@
       own.replaceSync('p { color: black; }');
       root.adoptedStyleSheets = [own]; // what Lit / Stencil do right after attachShadow
       root.append(Object.assign(document.createElement('p'), { textContent: 'x.y@example.com' }));
-      await tick();
+      await settle();
       assert(blurredTexts().includes('x.y@example.com'), 'range registered');
       assert(hasOurSheet(root), 'our sheet is back');
       assert(root.adoptedStyleSheets.includes(own), 'page sheet kept');
@@ -178,13 +291,13 @@
       assert(getComputedStyle(root.querySelector('[role=alert]')).filter.includes('blur'), 'alert');
     });
     test('site rule recomputed when blur turns on', async () => {
-      __stub.deliver({ type: 'state', state: { active: false, blurPage: false, mask: false, reason: null } });
+      state(false);
       await tick();
       const target = Object.assign(document.createElement('div'), { id: 'nav-target', textContent: 'settings' });
       document.body.append(target);
       const real = ShareSafeSiteRules.rulesFor;
       ShareSafeSiteRules.rulesFor = () => '#nav-target'; // as if the page navigated to a settings path
-      __stub.deliver({ type: 'state', state: { active: true, blurPage: true, mask: false, reason: 'manual' } });
+      state(true);
       await tick();
       ShareSafeSiteRules.rulesFor = real;
       assert(target.hasAttribute('data-ssb-area'));
@@ -221,49 +334,26 @@
       const sent = __stub.sent.find((m) => m.type === 'share-start' && m.id === 'plain-1');
       assert(sent && !sent.blurSelf, JSON.stringify(sent));
     });
-    test('balance amount in the element after its label blurs', async () => {
-      document.body.insertAdjacentHTML(
-        'beforeend',
-        '<section><h3>Available balance</h3>\n  <div>\u20b91,24,560.00</div><p>Paid</p><div>\u20b9999.00</div></section>'
-      );
-      await tick();
-      assert(blurredTexts().includes('\u20b91,24,560.00'), JSON.stringify(blurredTexts()));
-      assert(!blurredTexts().includes('\u20b9999.00'), JSON.stringify(blurredTexts()));
-    });
-    /* ---------- AI scan ---------- */
-    const aiTexts = () => {
-      const h = CSS.highlights.get('share-safe-blur-ai');
-      return h ? [...h].map((r) => r.toString()) : [];
-    };
+    /* ---------- Scan this page now (popup) ---------- */
     const pageText = () => __stub.deliver({ type: 'get-page-text' });
-    test('page text redacts with every category, even ones turned off', async () => {
-      await chrome.storage.local.set({ settings: { categories: { phones: false } } });
-      await tick(50);
-      document.body.insertAdjacentHTML('beforeend', '<p id="ai-p1">Call +91 98765 43210 or mail x.y@example.com</p>');
+    test('page text is the raw visible text, nothing replaced', () => {
+      document.body.insertAdjacentHTML('beforeend', '<p>Call +91 98765 43210 or mail x.y@example.com</p>');
       const { text, truncated } = pageText();
       assertEqual(truncated, false);
-      assert(!text.includes('98765') && !text.includes('x.y@example.com'), text.slice(-300));
-      assert(text.includes('Call [hidden] or mail [hidden]'), text.slice(-300));
-      await chrome.storage.local.set({ settings: {} });
-      await tick(50);
+      assert(text.includes('Call +91 98765 43210 or mail x.y@example.com'), text.slice(-300));
+      assert(!text.includes('[hidden]'), 'no redaction');
     });
-    test('page text skips blurred areas, picks and field values', () => {
+    test('page text skips blurred areas, picks, hidden elements and field values', () => {
       document.body.insertAdjacentHTML(
         'beforeend',
         '<div data-ssb-area>AREA-SECRET-TEXT</div><div data-ssb-pick><b>PICK-SECRET-TEXT</b></div>' +
-          '<input value="FIELD-VALUE-TEXT" /><textarea>TEXTAREA-VALUE</textarea>'
+          '<input value="FIELD-VALUE-TEXT" /><textarea>TEXTAREA-VALUE</textarea><div style="display:none">HIDDEN-TEXT-HERE</div>'
       );
       const { text } = pageText();
-      for (const s of ['AREA-SECRET-TEXT', 'PICK-SECRET-TEXT', 'FIELD-VALUE-TEXT', 'TEXTAREA-VALUE']) {
+      for (const s of ['AREA-SECRET-TEXT', 'PICK-SECRET-TEXT', 'FIELD-VALUE-TEXT', 'TEXTAREA-VALUE', 'HIDDEN-TEXT-HERE']) {
         assert(!text.includes(s), `${s} was sent`);
       }
-    });
-    test('page text skips hidden elements and includes shadow roots', () => {
-      document.body.insertAdjacentHTML('beforeend', '<div style="display:none">HIDDEN-TEXT-HERE</div>');
-      const { text } = pageText();
-      assert(!text.includes('HIDDEN-TEXT-HERE'), 'hidden text sent');
-      assert(text.includes('mail [hidden]'), 'closed shadow root text missing');
-      assert(text.includes('Write to [hidden] today.'), 'light DOM text missing');
+      assert(text.includes('mail boss@example.com'), 'closed shadow root text missing');
     });
     test('page text is capped at 20,000 characters', () => {
       const big = Object.assign(document.createElement('p'), { textContent: 'lorem '.repeat(5000) });
@@ -273,82 +363,10 @@
       assert(text.length <= 20000, String(text.length));
       assertEqual(truncated, true);
     });
-    test('page text redacts values glued to an inline label', () => {
-      document.body.insertAdjacentHTML(
-        'beforeend',
-        '<div id="ai-glued"><span>Card</span><span>4111 1111 1111 1111</span></div>' +
-          '<div><b>API key</b><code>sk_live_DEMO-not-a-real-key-7dc</code></div>'
-      );
-      const { text } = pageText();
-      assert(!text.includes('4111 1111') && !text.includes('sk_live_4eC39'), text.slice(-200));
-      assert(text.includes('Card[hidden]') && text.includes('API key[hidden]'), text.slice(-200));
-    });
-    test('ai blur matches across inline elements and non-breaking spaces', async () => {
-      document.body.insertAdjacentHTML('beforeend', '<p id="ai-split">Signed, Arjun&nbsp;Iyer and <b>Meera</b> Nair at 12 MG\n Road, Pune<br>411001</p>');
-      __stub.deliver({
-        type: 'ai-items',
-        items: ['Arjun Iyer', 'Meera Nair', '12 MG Road', 'Pune 411001'].map((text) => ({ text, category: 'name', reason: 'r' })),
-      });
-      const got = aiTexts();
-      for (const want of ['Arjun\u00a0Iyer', 'Meera Nair', '12 MG\n Road', 'Pune411001']) assert(got.includes(want), `${JSON.stringify(want)} in ${JSON.stringify(got)}`);
-      document.querySelector('#ai-split b').textContent = 'Meena';
-      await tick();
-      assert(!aiTexts().includes('Meera Nair') && !aiTexts().some((t) => t.includes('Meena')), JSON.stringify(aiTexts()));
-      document.getElementById('ai-split').remove();
-      __stub.deliver({ type: 'ai-clear' });
-    });
-    test('page text is only served by the top frame handler', () => {
-      assert(pageText() && typeof pageText().text === 'string', 'reply');
-    });
-    test('ai-items blurs exact text, ignoring case', async () => {
-      document.body.insertAdjacentHTML('beforeend', '<p id="ai-p2">Codename falcon ridge here</p>');
-      const reply = __stub.deliver({
-        type: 'ai-items',
-        items: [{ text: 'Falcon Ridge', category: 'internal', reason: 'codename' }],
-      });
-      assertEqual(reply, { ok: true });
-      assertEqual(aiTexts(), ['falcon ridge']);
-    });
-    test('ai blur stays while regex blur is off', async () => {
-      __stub.deliver({ type: 'state', state: { active: false, blurPage: false, mask: false, reason: null } });
-      await tick();
-      assertEqual(aiTexts(), ['falcon ridge']);
-    });
-    test('ai blur covers text added later, even with regex blur off', async () => {
-      document.body.insertAdjacentHTML('beforeend', '<p id="ai-p3">Also Falcon Ridge again</p>');
-      await tick();
-      assertEqual(aiTexts().sort(), ['Falcon Ridge', 'falcon ridge']);
-    });
-    test('ai blur reaches into shadow roots', async () => {
-      const host = document.createElement('x-ai');
-      document.body.append(host);
-      host.attachShadow({ mode: 'closed' }).append(Object.assign(document.createElement('i'), { textContent: 'see FALCON RIDGE' }));
-      await tick();
-      assert(aiTexts().includes('FALCON RIDGE'), JSON.stringify(aiTexts()));
-      assert(chrome.dom.openOrClosedShadowRoot(host).adoptedStyleSheets.length >= 1, 'shadow root styled');
-    });
-    test('replace swaps the AI items', () => {
-      __stub.deliver({
-        type: 'ai-items',
-        replace: true,
-        items: [{ text: 'Codename', category: 'internal', reason: 'x' }],
-      });
-      assertEqual(aiTexts(), ['Codename']);
-    });
-    test('ai-clear removes AI blur and leaves regex blur', async () => {
-      __stub.deliver({ type: 'state', state: { active: true, blurPage: true, mask: false, reason: 'manual' } });
-      await tick();
-      assertEqual(__stub.deliver({ type: 'ai-clear' }), { ok: true });
-      assertEqual(aiTexts(), []);
-      assertEqual(CSS.highlights.has('share-safe-blur-ai'), false);
-      assert(blurredTexts().includes('jane.doe@example.com'), 'regex blur kept');
-      document.body.insertAdjacentHTML('beforeend', '<p>Falcon Ridge after clear</p>');
-      await tick();
-      assertEqual(aiTexts(), []);
-    });
-    test('alt-click on unblurred text does nothing', () => {
+    test('alt-click on unblurred text does nothing', async () => {
       const p = document.getElementById('later-target');
       p.insertAdjacentHTML('afterend', '<p id="plain">Nothing private here at all.</p>');
+      await settle();
       const ev = altClick(...centre(document.getElementById('plain').getBoundingClientRect()));
       assertEqual(ev.defaultPrevented, false);
     });

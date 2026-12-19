@@ -8,7 +8,7 @@
   chrome.tabs = { create: async () => {} };
   __stub.respond = (msg) =>
     msg && msg.type === 'ai-status'
-      ? { claude: { simulated: true, model: 'claude-haiku-5-5' }, gemini: { simulated: false, model: 'gemini-3.8-flash' } }
+      ? { provider: 'claude', claude: { ready: false, model: 'claude-haiku-5-5' }, gemini: { ready: true, model: 'gemini-3.8-flash' } }
       : { active: false };
   const read = (path) => {
     const x = new XMLHttpRequest();
@@ -79,6 +79,7 @@
       assertEqual(byId('ai-gemini-out').value, '3.75');
       assert(byId('ai-claude-status').textContent.includes('No API key in extension/.env'), byId('ai-claude-status').textContent);
       assert(byId('ai-gemini-status').textContent.includes('API key found in .env'), byId('ai-gemini-status').textContent);
+      assertEqual(byId('ai-provider').value, 'claude');
       assert(byId('ai-prices-date').textContent.includes('2026-12-19'), 'price date shown');
       assertEqual(byId('ai-bench').getAttribute('href'), 'bench.html');
     });

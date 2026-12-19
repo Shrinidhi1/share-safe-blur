@@ -151,6 +151,7 @@ input[autocomplete~='one-time-code'], input[autocomplete~='email'] { filter: blu
   const BATCH_CHUNKS = 5; // requests per batch
   const MIN_GAP_MS = 3000; // between batches
   const SETTLE_MS = 600; // wait for a burst of changes to finish
+  const SCANNED_MAX = 5000; // checked texts remembered per page
   const PAGE_TEXT_MAX = 20000;
   const RAW_TEXT_MAX = 200000;
 
@@ -274,6 +275,8 @@ input[autocomplete~='one-time-code'], input[autocomplete~='email'] { filter: blu
     if (!block) return;
     clearBlock(block);
     if (!blurOn || !findHL || !block.isConnected) return;
+    // Inside an area or a pick: already blurred whole, and never sent.
+    if (block.nodeType === 1 && block.closest(`[${AREA_ATTR}], [${PICK_ATTR}]`)) return;
     const { nodes, starts, text } = blockText(block);
     const key = norm(text);
     if (key.length < 2) return;
@@ -367,6 +370,8 @@ input[autocomplete~='one-time-code'], input[autocomplete~='email'] { filter: blu
       failures = 0;
       aiError = '';
       for (const k of keys) scanned.add(k);
+      // Long-lived pages (chats) keep changing: forget the oldest checked texts beyond a limit.
+      if (scanned.size > SCANNED_MAX) for (const k of [...scanned].slice(0, scanned.size - SCANNED_MAX)) scanned.delete(k);
       addTerms(res.items);
     } else if (res && res.code === 'no-key') {
       // Nothing can check the page: stop waiting, so the page isn't blurred for good.
