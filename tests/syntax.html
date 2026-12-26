@@ -11,7 +11,7 @@
     x.send();
     return x.responseText;
   };
-  const JS = ['aiProviders', 'aiScan', 'aiSchema', 'background', 'content', 'hook', 'options', 'settings', 'popup', 'siteRules', 'state', 'bench', 'bench/tasks', 'bench/score'];
+  const JS = ['aiProviders', 'aiScan', 'aiSchema', 'background', 'content', 'hook', 'options', 'settings', 'popup', 'siteRules', 'state', 'bench', 'bench/tasks', 'bench/score', 'agent', 'agentModels', 'agent-page'];
   for (const name of JS) {
     test(`${name}.js parses`, () => {
       const src = read(`../extension/${name}.js`);

@@ -350,6 +350,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   site = activeTab ? S.siteKeyFor(activeTab.url) : '';
   setupSiteControls();
   setupPick();
+  $('agent').addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('agent.html') }));
   refreshAlways();
   showShortcut();
   setupAi();

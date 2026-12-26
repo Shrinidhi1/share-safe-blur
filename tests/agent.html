@@ -1,0 +1,153 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>agent tests</title>
+<script src="harness.js"></script>
+<script src="../extension/aiProviders.js"></script>
+<script src="../extension/agent.js"></script>
+<script src="../extension/agentModels.js"></script>
+<script>
+  const AG = globalThis.ShareSafeAgent;
+  // Fake tools over two made-up tabs.
+  const TABS = [
+    { tabId: 1, title: 'Inbox - mail.example.com', site: 'mail.example.com', blurred: false },
+    { tabId: 2, title: 'Jira board', site: 'jira.example.com', blurred: false },
+  ];
+  const TEXT = { 1: 'From Arjun Iyer: call me on +91 98765 43210 or mail arjun.iyer@example.com. Card 4111 1111 1111 1111. Ship to 12 MG Road', 2: 'Sprint 12 board. Nothing private.' };
+  function fakeTools() {
+    const calls = [];
+    const run = async (name, input) => {
+      calls.push([name, input]);
+      if (name === 'list_open_tabs') return { tabs: TABS };
+      if (name === 'read_tab_text') {
+        if (!TEXT[input.tabId]) throw new Error(`No tab with id ${input.tabId} can be checked. Call list_open_tabs to get valid ids.`);
+        return { tabId: input.tabId, text: TEXT[input.tabId] };
+      }
+      if (name === 'blur_on_tab') return { tabId: input.tabId, blurred: input.texts.length, notOnPage: [] };
+      if (name === 'always_blur_site') return { site: input.site, alwaysBlurred: true, wasAlready: false };
+    };
+    run.calls = calls;
+    return run;
+  }
+  const scripted = (replies) => {
+    const seen = [];
+    const model = async (history) => {
+      seen.push(JSON.parse(JSON.stringify(history)));
+      return replies[seen.length - 1];
+    };
+    model.seen = seen;
+    return model;
+  };
+
+  test('every model call carries the whole conversation so far', async () => {
+    const model = scripted([
+      { text: 'list first', toolCalls: [{ id: 'a', name: 'list_open_tabs', input: {} }] },
+      { text: 'read', toolCalls: [{ id: 'b', name: 'read_tab_text', input: { tabId: 2 } }] },
+      { text: 'All done.', toolCalls: [] },
+    ]);
+    const r = await AG.runAgent({ prompt: 'go', model, run: fakeTools() });
+    assertEqual(r.ok, true);
+    assertEqual(model.seen.map((h) => h.map((m) => m.role)), [
+      ['user'],
+      ['user', 'assistant', 'tool'],
+      ['user', 'assistant', 'tool', 'assistant', 'tool'],
+    ]);
+    assertEqual(model.seen[2][4].results[0].output.text, TEXT[2]);
+  });
+  test('events show thoughts, each tool call and result, and the final answer', async () => {
+    const events = [];
+    const model = scripted([{ text: 'look', toolCalls: [{ id: 'a', name: 'list_open_tabs', input: {} }] }, { text: 'Done.', toolCalls: [] }]);
+    await AG.runAgent({ prompt: 'go', model, run: fakeTools(), onEvent: (e) => events.push(e.type) });
+    assertEqual(events, ['step', 'thought', 'tool_call', 'tool_result', 'step', 'final']);
+  });
+  test('bad input and tool errors go back to the model as helpful errors', async () => {
+    const model = scripted([
+      { text: '', toolCalls: [{ id: 'a', name: 'read_tab_text', input: { tabId: 'one' } }, { id: 'b', name: 'read_tab_text', input: { tabId: 9 } }, { id: 'c', name: 'delete_tab', input: {} }] },
+      { text: 'Sorry.', toolCalls: [] },
+    ]);
+    await AG.runAgent({ prompt: 'go', model, run: fakeTools() });
+    const res = model.seen[1][2].results;
+    assert(res.every((x) => x.isError), JSON.stringify(res));
+    assertEqual(res[0].output.error, 'read_tab_text needs "tabId", a whole number from list_open_tabs.');
+    assert(res[1].output.error.includes('Call list_open_tabs to get valid ids'), res[1].output.error);
+    assert(res[2].output.error.startsWith('There is no tool called "delete_tab"'), res[2].output.error);
+  });
+  test('the loop stops after the step limit', async () => {
+    const model = async () => ({ text: 'again', toolCalls: [{ id: 'x', name: 'list_open_tabs', input: {} }] });
+    const r = await AG.runAgent({ prompt: 'go', model, run: fakeTools(), maxSteps: 3 });
+    assertEqual([r.ok, r.error], [false, 'Stopped after 3 steps without a final answer.']);
+  });
+  test('every tool has a name, a description and an object schema', () => {
+    assertEqual(AG.TOOLS.map((t) => t.name), ['list_open_tabs', 'read_tab_text', 'blur_on_tab', 'always_blur_site', 'turn_on_blur']);
+    for (const t of AG.TOOLS) assert(t.description.length > 20 && t.input_schema.type === 'object', t.name);
+  });
+  const AGM = globalThis.ShareSafeAgentModels;
+  const HISTORY = [
+    { role: 'user', text: 'go' },
+    { role: 'assistant', text: 'listing', toolCalls: [{ id: 't1', name: 'list_open_tabs', input: {} }], raw: [{ type: 'thinking', thinking: '', signature: 'sig' }, { type: 'text', text: 'listing' }, { type: 'tool_use', id: 't1', name: 'list_open_tabs', input: {} }] },
+    { role: 'tool', results: [{ id: 't1', name: 'list_open_tabs', output: { tabs: [] }, isError: false }] },
+  ];
+  test('the Claude request carries the tools and the whole history, with thinking blocks sent back', () => {
+    const { url, init } = AGM.buildAgentRequest('claude', { system: 'sys', tools: AG.TOOLS, history: HISTORY, model: 'claude-haiku-5-5', key: 'k' });
+    const body = JSON.parse(init.body);
+    assertEqual(url, 'https://api.anthropic.com/v1/messages');
+    assertEqual(init.headers['x-api-key'], 'k');
+    assertEqual(body.tools.map((t) => t.name), AG.TOOLS.map((t) => t.name));
+    assertEqual(body.messages.map((m) => m.role), ['user', 'assistant', 'user']);
+    assertEqual(body.messages[1].content[0].type, 'thinking');
+    assertEqual(body.messages[2].content[0], { type: 'tool_result', tool_use_id: 't1', content: '{"tabs":[]}', is_error: false });
+  });
+  test('a Claude reply becomes text, tool calls and raw content', () => {
+    const r = AGM.parseAgentReply('claude', {
+      stop_reason: 'tool_use',
+      content: [{ type: 'text', text: 'I will read tab 4.' }, { type: 'tool_use', id: 'x', name: 'read_tab_text', input: { tabId: 4 } }],
+      usage: { input_tokens: 100, output_tokens: 20 },
+    });
+    assertEqual([r.text, r.toolCalls, r.usage], ['I will read tab 4.', [{ id: 'x', name: 'read_tab_text', input: { tabId: 4 } }], { input: 100, output: 20 }]);
+    assertEqual(r.raw.length, 2);
+  });
+  test('a Claude refusal is an error', () => {
+    let msg = '';
+    try {
+      AGM.parseAgentReply('claude', { stop_reason: 'refusal', content: [] });
+    } catch (e) {
+      msg = e.message;
+    }
+    assertEqual(msg, 'The model declined this request.');
+  });
+  test('the Gemini request carries function declarations and function responses', () => {
+    const h = [HISTORY[0], { role: 'assistant', text: '', toolCalls: [{ id: 'g1', name: 'list_open_tabs', input: {} }] }, { role: 'tool', results: [{ id: 'g1', name: 'list_open_tabs', output: { error: 'none' }, isError: true }] }];
+    const { url, init } = AGM.buildAgentRequest('gemini', { system: 'sys', tools: AG.TOOLS, history: h, model: 'gemini-3.8-flash', key: 'k' });
+    const body = JSON.parse(init.body);
+    assert(url.endsWith('/models/gemini-3.8-flash:generateContent'), url);
+    assertEqual(body.tools[0].functionDeclarations.length, AG.TOOLS.length);
+    assertEqual(body.contents.map((c) => c.role), ['user', 'model', 'user']);
+    assertEqual(body.contents[2].parts[0].functionResponse, { id: 'g1', name: 'list_open_tabs', response: { error: 'none' } });
+  });
+  test('a Gemini reply becomes text and tool calls, skipping thought text', () => {
+    const r = AGM.parseAgentReply('gemini', {
+      candidates: [{ content: { parts: [{ text: 'secret thinking', thought: true }, { text: 'Reading tab 3.' }, { functionCall: { name: 'read_tab_text', args: { tabId: 3 } }, thoughtSignature: 's' }] } }],
+      usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 5, thoughtsTokenCount: 7 },
+    });
+    assertEqual(r.text, 'Reading tab 3.');
+    assertEqual([r.toolCalls[0].name, r.toolCalls[0].input], ['read_tab_text', { tabId: 3 }]);
+    assert(r.toolCalls[0].id, 'an id is filled in');
+    assertEqual(r.usage, { input: 50, output: 12 });
+    assertEqual(r.raw[2].thoughtSignature, 's');
+  });
+  test('callModel turns HTTP errors into plain messages', async () => {
+    const fetchImpl = async () => ({ ok: false, status: 401, text: async () => '{}' });
+    let msg = '';
+    try {
+      await AGM.callModel('claude', { system: 's', tools: AG.TOOLS, history: HISTORY, model: 'm', key: 'bad' }, { fetchImpl });
+    } catch (e) {
+      msg = e.message;
+    }
+    assert(msg.includes('API key was rejected'), msg);
+  });
+  test('the raw reply is kept in the history for the next call', async () => {
+    const model = scripted([{ text: 'a', toolCalls: [{ id: 'a', name: 'list_open_tabs', input: {} }], raw: ['RAW'] }, { text: 'Done.', toolCalls: [] }]);
+    await AG.runAgent({ prompt: 'go', model, run: fakeTools() });
+    assertEqual(model.seen[1][1].raw, ['RAW']);
+  });
+  runTests();
+</script>

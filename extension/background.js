@@ -1,10 +1,12 @@
 // Share-Safe Blur service worker: the single source of truth for whether each tab is blurred.
 // The decision itself lives in state.js (tabState); this file gathers the inputs and sends results.
-importScripts('settings.js', 'state.js', 'aiSchema.js', 'aiProviders.js', 'aiScan.js');
+importScripts('settings.js', 'state.js', 'aiSchema.js', 'aiProviders.js', 'aiScan.js', 'agent.js', 'agentModels.js');
 const P = self.ShareSafeSettings;
 const S = self.ShareSafeState;
 const AP = self.ShareSafeAIProviders;
 const AIS = self.ShareSafeAIScan;
+const AG = self.ShareSafeAgent;
+const AGM = self.ShareSafeAgentModels;
 const SIGNAL = '#D3264F';
 const REVEAL_SITE_MS = 5 * 60 * 1000;
 
@@ -427,7 +429,151 @@ async function runAiScan(msg, post) {
   }
 }
 
+/* ---------- the share-prep agent: its tools and its run ---------- */
+// The model (from Options) asks for these; they run here. They only ever add blur.
+
+const AGENT_TEXT_MAX = 30000;
+const AGENT_RUN_MS = 5 * 60 * 1000;
+
+function checkableTab(t) {
+  return /^(https?|file):/i.test(t.url || '') && !/^https:\/\/chromewebstore\.google\.com/i.test(t.url || '');
+}
+
+async function agentTab(tabId) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || !checkableTab(tab)) throw new Error(`No tab with id ${tabId} can be checked. Call list_open_tabs to get valid ids.`);
+  return tab;
+}
+
+async function agentPageText(tab) {
+  try {
+    const page = await chrome.tabs.sendMessage(tab.id, { type: 'get-page-text', whole: true }, { frameId: 0 });
+    return (page && page.text) || '';
+  } catch (_) {
+    throw new Error(`Tab ${tab.id} was open before the extension started, so it can't be read. Tell the user to reload it.`);
+  }
+}
+
+const AGENT_TOOLS = {
+  async list_open_tabs() {
+    const st = await load();
+    const world = worldFrom(st);
+    const tabs = (await chrome.tabs.query({})).filter(checkableTab);
+    if (!tabs.length) throw new Error('No tabs can be checked: only web pages and local files can be read.');
+    return {
+      tabs: tabs.map((t) => ({
+        tabId: t.id,
+        title: (t.title || '').slice(0, 120),
+        site: S.siteKeyFor(t.url),
+        blurred: S.tabState(world, { id: t.id, url: t.url }).blurPage,
+      })),
+    };
+  },
+  async read_tab_text({ tabId }) {
+    const tab = await agentTab(tabId);
+    const text = await agentPageText(tab);
+    if (!text.trim()) return { tabId, text: '', note: 'This tab shows no text.' };
+    return { tabId, text: text.slice(0, AGENT_TEXT_MAX), truncated: text.length > AGENT_TEXT_MAX };
+  },
+  async blur_on_tab({ tabId, texts }) {
+    const tab = await agentTab(tabId);
+    const page = (await agentPageText(tab)).toLowerCase();
+    const wanted = [...new Set(texts.map((t) => t.trim()))];
+    const found = wanted.filter((t) => page.includes(t.toLowerCase()));
+    const missing = wanted.filter((t) => !found.includes(t));
+    if (!found.length) {
+      throw new Error(`None of these texts are on tab ${tabId}: ${missing.slice(0, 5).map((t) => JSON.stringify(t)).join(', ')}. Copy text exactly as read_tab_text returned it.`);
+    }
+    const items = found.map((text) => ({ text, category: 'other', reason: 'blurred by the share-prep agent' }));
+    await chrome.tabs.sendMessage(tabId, { type: 'ai-items', items }).catch(() => {});
+    return { tabId, blurred: found.length, notOnPage: missing };
+  },
+  async turn_on_blur() {
+    await queue(async () => {
+      await chrome.storage.session.set({ manualOn: true });
+      await broadcast();
+    });
+    return { blurOn: true, tabs: 'all' };
+  },
+  async always_blur_site({ site }) {
+    const clean = String(site).trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').split(/[/?#]/)[0];
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$|^local-file$/.test(clean)) {
+      throw new Error(`"${site}" is not a site name. Use the "site" value from list_open_tabs, such as "mail.example.com".`);
+    }
+    const { settings } = await chrome.storage.local.get('settings');
+    const next = P.normalizeSettings(settings);
+    const already = next.alwaysSites.some((x) => S.hostMatches(clean, x));
+    if (!already) {
+      next.alwaysSites.push(clean);
+      await chrome.storage.local.set({ settings: P.normalizeSettings(next) });
+    }
+    return { site: clean, alwaysBlurred: true, wasAlready: already };
+  },
+};
+
+/** One agent run with the model picked in Options. Stops when the agent page closes. */
+async function runShareAgent(msg, post, signal) {
+  const prompt = String((msg && msg.prompt) || '').slice(0, 2000);
+  const { settings } = await chrome.storage.local.get('settings');
+  const provider = P.normalizeSettings(settings).ai.provider;
+  const cfg = await aiConfig(provider);
+  if (!cfg.ready) {
+    post({ type: 'error', message: `No ${AP.PROVIDERS[provider].label} key in extension/.env, so the agent can't run. Add ${AP.PROVIDERS[provider].envKey} and reload the extension.` });
+    return;
+  }
+  post({ type: 'start', model: cfg.model, provider });
+  const ctrl = new AbortController();
+  signal.addEventListener('abort', () => ctrl.abort());
+  const timer = setTimeout(() => ctrl.abort(), AGENT_RUN_MS);
+  const usage = { input: 0, output: 0 };
+  try {
+    await AG.runAgent({
+      prompt,
+      model: (history, { system, tools }) => AGM.callModel(provider, { system, tools, history, model: cfg.model, key: cfg.key }, { signal: ctrl.signal }),
+      run: (name, input) => {
+        if (ctrl.signal.aborted) throw new Error('The run was cancelled.');
+        return AGENT_TOOLS[name](input);
+      },
+      onEvent(e) {
+        if (e.type === 'usage') {
+          usage.input += e.input;
+          usage.output += e.output;
+          return;
+        }
+        if (e.type === 'final') e = Object.assign({}, e, { usage, cost: AP.cost(usage, cfg.price) });
+        post(e);
+      },
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === 'agent') {
+    if (!fromExtensionPage(port.sender)) {
+      port.disconnect();
+      return;
+    }
+    let open = true;
+    const stop = new AbortController();
+    port.onDisconnect.addListener(() => {
+      open = false;
+      stop.abort(); // the agent page closed: stop calling the model
+    });
+    const post = (m) => {
+      if (!open) return;
+      try {
+        port.postMessage(m);
+      } catch (_) {
+        open = false;
+      }
+    };
+    port.onMessage.addListener((msg) => {
+      if (msg && msg.type === 'run') runShareAgent(msg, post, stop.signal).catch((e) => post({ type: 'error', message: (e && e.message) || String(e) }));
+    });
+    return;
+  }
   if (port.name !== 'ai-scan') return;
   if (!fromExtensionPage(port.sender)) {
     port.disconnect();

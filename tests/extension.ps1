@@ -123,6 +123,31 @@ $fakeApi = @'
     if (!String(url).startsWith('https://api.anthropic.com/')) return real(url, init);
     self.__fakeCalls++;
     const body = JSON.parse(init.body);
+    if (body.tools) {
+      // The share-prep agent: a scripted model that lists tabs, reads the demo, blurs two names,
+      // turns blur on and sums up. Each request must carry the whole conversation so far.
+      self.__agentCalls = (self.__agentCalls || 0) + 1;
+      const turns = body.messages.filter((m) => m.role === 'assistant').length;
+      const lastResult = () => {
+        const m = body.messages[body.messages.length - 1];
+        return JSON.parse(m.content[0].content);
+      };
+      let content;
+      if (turns === 0) content = [{ type: 'text', text: 'Listing the tabs first.' }, { type: 'tool_use', id: 'tu1', name: 'list_open_tabs', input: {} }];
+      else if (turns === 1) {
+        const demo = lastResult().tabs.find((t) => /live demo/.test(t.title));
+        self.__agentDemo = demo && demo.tabId;
+        content = [{ type: 'text', text: 'Reading the demo tab.' }, { type: 'tool_use', id: 'tu2', name: 'read_tab_text', input: { tabId: self.__agentDemo } }];
+      } else if (turns === 2) {
+        const page = lastResult().text || '';
+        const texts = ['Kavya Reddy', 'Deepa Menon'].filter((t) => page.includes(t));
+        content = [{ type: 'text', text: 'Blurring the names.' }, { type: 'tool_use', id: 'tu3', name: 'blur_on_tab', input: { tabId: self.__agentDemo, texts } }];
+      } else if (turns === 3) content = [{ type: 'text', text: 'Turning blur on.' }, { type: 'tool_use', id: 'tu4', name: 'turn_on_blur', input: {} }];
+      else content = [{ type: 'text', text: 'You are ready to share: 2 names blurred on the demo, and blur is on.' }];
+      self.__agentTurns = body.messages.length;
+      const reply = { content, stop_reason: content.some((c) => c.type === 'tool_use') ? 'tool_use' : 'end_turn', usage: { input_tokens: 900, output_tokens: 40 } };
+      return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
     const text = (m) => (typeof m.content === 'string' ? m.content : m.content.map((c) => c.text || '').join(''));
     const page = body.messages.map(text).join('\n');
     const items = FIND.map((f) => JSON.parse('"' + f + '"')).filter((f) => page.includes(f)).map((t) => ({ text: t, category: 'other', reason: 'test' }));
@@ -261,6 +286,24 @@ try {
   Eval $popup "document.getElementById('manual').click(); true" | Out-Null
   Start-Sleep 2
   Check 'Blur now off removes the AI blur' ((AiTexts $demo).Count -eq 0) ((AiTexts $demo) -join ' | ')
+
+  # The share-prep agent: real tools in the worker, a scripted stand-in for the Claude API.
+  $agent = Open-Tab "chrome-extension://$extId/agent.html"
+  Eval $agent "document.getElementById('run').click(); true" | Out-Null
+  for ($i = 0; $i -lt 240; $i++) {
+    Start-Sleep -Milliseconds 500
+    if ((Eval $agent "/Done|stopped/.test(document.getElementById('status').textContent) || !!document.querySelector('.agent-error')")) { break }
+  }
+  $chain = Eval $agent "[...document.querySelectorAll('#chain li')].map((li) => li.className).join(' ')"
+  $status = Eval $agent "document.getElementById('status').textContent"
+  Check 'the agent finishes with tokens and cost' ($status -match '^Done in 5 steps.*tokens.*\$') $status
+  Check 'the agent shows each tool call and result' ((([regex]::Matches($chain, 'agent-call')).Count -eq 4) -and (([regex]::Matches($chain, 'agent-result')).Count -eq 4)) $chain
+  Check 'each agent call carries the whole conversation' ((Worker-Eval 'self.__agentTurns') -eq 9) "messages in the last call: $(Worker-Eval 'self.__agentTurns')"
+  Check 'the agent blurs what the model asked for' (Wait-AiText $demo 'Kavya Reddy') ((AiTexts $demo) -join ' | ')
+  $p = Probe $demo
+  Check 'the agent turns blur on' ($p.on -like 'on*') "on=$($p.on)"
+  Eval $popup "document.getElementById('manual').click(); true" | Out-Null
+  Start-Sleep 2
 
   # A web page can't use the AI port (it would spend the user's API credit).
   $sneaky = Eval $demo "typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.connect ? 'has-connect' : 'no-connect'"

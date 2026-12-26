@@ -155,6 +155,7 @@ input[autocomplete~='one-time-code'], input[autocomplete~='email'] { filter: blu
   const LONG_OVERLAP = 200; // characters shared by neighbouring pieces of one long block
   const LONG_PIECES = 10; // pieces of one block at most (about 200,000 characters)
   const PAGE_TEXT_MAX = 20000;
+  const AGENT_TEXT_MAX = 30000;
   const RAW_TEXT_MAX = 200000;
 
   let blurOn = false;
@@ -543,12 +544,16 @@ input[autocomplete~='one-time-code'], input[autocomplete~='email'] { filter: blu
     return getComputedStyle(el).display !== 'contents';
   }
 
-  /** The page's visible text, for Scan with AI in the popup. Areas and picks are left out. */
-  function collectPageText() {
+  /**
+   * The page's visible text, for Scan with AI in the popup. Areas and picks are left out.
+   * whole (the share-prep agent): everything, hidden screens, areas and picks included.
+   */
+  function collectPageText(whole) {
+    const max = whole ? AGENT_TEXT_MAX : PAGE_TEXT_MAX;
     const out = [];
     let size = 0;
     const walk = (node) => {
-      for (let n = node.firstChild; n && size < RAW_TEXT_MAX; n = n.nextSibling) {
+      for (let n = node.firstChild; n && size < Math.max(RAW_TEXT_MAX, max); n = n.nextSibling) {
         if (n.nodeType === 3) {
           if (n.data.trim()) {
             const t = n.data.replace(/\s+/g, ' ');
@@ -558,8 +563,9 @@ input[autocomplete~='one-time-code'], input[autocomplete~='email'] { filter: blu
           continue;
         }
         if (n.nodeType !== 1 || SKIP.has(n.nodeName)) continue;
-        if (n.hasAttribute(AREA_ATTR) || n.hasAttribute(PICK_ATTR)) continue;
-        if (matchesSafe(n, areaSelector) || matchesSafe(n, pickSelector) || hiddenElement(n)) continue;
+        if (n.hasAttribute('data-ssb-ui')) continue;
+        if (!whole && (n.hasAttribute(AREA_ATTR) || n.hasAttribute(PICK_ATTR))) continue;
+        if (!whole && (matchesSafe(n, areaSelector) || matchesSafe(n, pickSelector) || hiddenElement(n))) continue;
         const block = BLOCK_TAGS.has(n.nodeName);
         if (block) out.push('\n');
         const sr = shadowRootOf(n);
@@ -570,8 +576,8 @@ input[autocomplete~='one-time-code'], input[autocomplete~='email'] { filter: blu
     };
     if (document.body) walk(document.body);
     const text = out.join('').replace(/[ \t]*\n\s*/g, '\n').trim();
-    const truncated = text.length > PAGE_TEXT_MAX;
-    return { text: truncated ? text.slice(0, PAGE_TEXT_MAX) : text, truncated };
+    const truncated = text.length > max;
+    return { text: truncated ? text.slice(0, max) : text, truncated };
   }
 
   function enableBlur() {
@@ -1031,7 +1037,7 @@ input[autocomplete~='one-time-code'], input[autocomplete~='email'] { filter: blu
       startPicker();
       sendResponse({ ok: true });
     } else if (msg.type === 'ping') sendResponse({ ok: true });
-    else if (msg.type === 'get-page-text' && IS_TOP) sendResponse(collectPageText());
+    else if (msg.type === 'get-page-text' && IS_TOP) sendResponse(collectPageText(msg.whole === true));
     else if (msg.type === 'ai-items') {
       // Findings streaming in from a scan of this frame (or from Scan with AI in the popup).
       if (addTerms(msg.items)) {

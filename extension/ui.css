@@ -469,3 +469,22 @@ color: #d3264f;
   white-space: pre;
   overflow-x: auto;
 }
+
+/* ---------- share-prep agent ---------- */
+.agent textarea { width: 100%; min-height: 4.5em; }
+.agent .agent-ask { display: block; font-weight: 600; margin: 0 0 0.4em; }
+.agent .agent-chain { list-style: none; padding: 0; margin: 1.2em 0; }
+.agent .agent-chain li { margin: 0 0 0.6em; padding: 0.6em 0.8em; border-left: 4px solid #9aa7ae; background: rgba(120, 134, 142, 0.08); border-radius: 4px; }
+.agent .agent-chain pre { margin: 0.4em 0 0; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; max-height: 30em; overflow: auto; }
+.agent .agent-label { font-weight: 700; }
+.agent .agent-step { border-left-color: transparent; background: none; padding: 0.2em 0; font-size: 12px; opacity: 0.7; }
+.agent .agent-user { border-left-color: #17252e; }
+.agent .agent-thought { border-left-color: #6b7cff; }
+.agent .agent-call { border-left-color: #e0a100; }
+.agent .agent-result { border-left-color: #2e9d62; }
+.agent .agent-error { border-left-color: #d3264f; }
+.agent .agent-final { border-left-color: #17252e; background: rgba(46, 157, 98, 0.12); }
+
+/* Agent: the model is working on its next step. */
+.agent .agent-chain .agent-wait { color: #6b7a83; font-style: italic; }
+.agent .agent-chain .agent-dots { display: inline-block; width: 1.5em; }
